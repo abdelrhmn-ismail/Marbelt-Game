@@ -1,0 +1,413 @@
+class_name Board
+extends Node2D
+## Runs one level: crates -> conveyor -> trays.
+## Tap the front crate of a column to dump its marbles onto the conveyor.
+## A marble drops into a tray when it passes the tray's pickup point and the
+## colors match. You lose when the conveyor is jammed.
+
+signal solved
+signal failed
+signal crate_opened
+
+const VISIBLE_DEPTH := 3
+
+var data: Dictionary
+var area := Rect2(0, 170, 720, 900)
+var running := false
+
+var belt: Belt
+var cols: Array = []                 # Array[Array[Crate]], index 0 = front
+var trays: Array[Tray] = []
+var tray_next := 0
+var belt_marbles: Array = []         # Marble or null per slot
+var pending: Array[Marble] = []      # dumped, waiting to enter the conveyor
+var opened := 0
+var crate_step := 130.0
+var _gen := 0
+
+
+func setup(level_data: Dictionary, play_area: Rect2) -> void:
+	_gen += 1
+	for c in get_children():
+		c.queue_free()
+	data = level_data
+	area = play_area
+	cols.clear()
+	trays.clear()
+	pending.clear()
+	opened = 0
+
+	belt = Belt.new()
+	add_child(belt)
+	belt.slots = data.slots
+	belt_marbles.resize(data.slots)
+	belt_marbles.fill(null)
+
+	for col_data in data.cols:
+		var col: Array = []
+		for cd in col_data:
+			var cr := Crate.new()
+			cr.colors = cd.colors.duplicate()
+			cr.lock = cd.lock
+			cr.mystery = cd.mystery
+			add_child(cr)
+			col.append(cr)
+		cols.append(col)
+
+	for t in data.active:
+		var tr := Tray.new()
+		tr.cap = data.tray_cap
+		tr.color_id = data.trays[t]
+		add_child(tr)
+		trays.append(tr)
+	tray_next = data.active
+
+	_layout(false)
+	_refresh_crates()
+	_sync_belt_info()
+	running = true
+
+
+func set_area(play_area: Rect2) -> void:
+	area = play_area
+	_layout(false)
+
+
+# ---------------------------------------------------------------- layout
+
+func _layout(animate: bool) -> void:
+	var w := area.size.x
+	var x0 := area.position.x
+	var h := area.size.y
+	var y := area.position.y
+	var crate_zone := Rect2(x0, y + 10.0, w, h * 0.36)
+	var belt_zone := Rect2(x0, y + h * 0.44, w, h * 0.33)
+	var tray_zone := Rect2(x0, y + h * 0.78, w, h * 0.22)
+
+	# conveyor
+	var total_w := minf(w - 50.0, 660.0)
+	belt.radius = minf(belt_zone.size.y * 0.42, 140.0)
+	belt.straight = total_w - 2.0 * belt.radius
+	belt.center = belt_zone.get_center()
+	belt.entry_s = belt.straight / 2.0
+	_fit_marbles()
+
+	# trays + pickup points (spread along the bottom straight)
+	var k := trays.size()
+	var tw := minf(200.0, (w - 60.0) / maxf(k, 1) - 20.0)
+	belt.pickup_s.clear()
+	for t in k:
+		var tr := trays[t]
+		tr.size = Vector2(tw, tw * 0.46)
+		var frac := (t + 0.5) / k
+		tr.position = Vector2(x0 + 30.0 + (w - 60.0) * frac, tray_zone.position.y + tray_zone.size.y * 0.42)
+		var px := belt.center.x - belt.straight * 0.4 + belt.straight * 0.8 * frac
+		belt.pickup_s.append(belt.bottom_s(px))
+	_sync_belt_info()
+
+	# crates
+	var n := maxi(cols.size(), 1)
+	crate_step = minf((crate_zone.size.y - 10.0) / VISIBLE_DEPTH, (w - 40.0) / n)
+	var cs := minf(crate_step - 14.0, 150.0)
+	var col_gap := minf((w - 40.0) / n, cs + 40.0)
+	for c in cols.size():
+		var cx := x0 + w / 2.0 + (c - (n - 1) / 2.0) * col_gap
+		for d in cols[c].size():
+			var cr: Crate = cols[c][d]
+			cr.size = cs
+			var target := Vector2(cx, crate_zone.end.y - cs / 2.0 - d * crate_step)
+			cr.visible = d < VISIBLE_DEPTH
+			if animate:
+				create_tween().tween_property(cr, "position", target, 0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+			else:
+				cr.position = target
+	queue_redraw()
+
+
+func _fit_marbles() -> void:
+	belt.slots = belt_marbles.size()
+	belt.marble_r = minf(22.0, belt.spacing() * 0.42)
+	for m in belt_marbles:
+		if m:
+			m.radius = belt.marble_r
+	for m in pending:
+		m.radius = belt.marble_r
+
+
+func _crate_rect(c: int) -> Rect2:
+	var cr: Crate = cols[c][0]
+	return Rect2(cr.position - Vector2.ONE * cr.size / 2.0, Vector2.ONE * cr.size).grow(10)
+
+
+func _draw() -> void:
+	# "+N" badges for columns that hide crates behind the visible ones
+	var font := ThemeDB.fallback_font
+	for c in cols.size():
+		var hidden_n: int = cols[c].size() - VISIBLE_DEPTH
+		if hidden_n > 0:
+			var top: Crate = cols[c][VISIBLE_DEPTH - 1]
+			var p := top.position + Vector2(0, -top.size / 2.0 - 14.0)
+			var t := "+%d" % hidden_n
+			var tw := font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, 28).x
+			draw_string(font, p + Vector2(-tw / 2.0, 0), t, HORIZONTAL_ALIGNMENT_LEFT, -1, 28, Color(1, 1, 1, 0.7))
+	# upcoming trays preview
+	if trays.is_empty():
+		return
+	var remaining: Array = data.trays.slice(tray_next, tray_next + 8)
+	var y := trays[0].position.y + trays[0].size.y / 2.0 + 34.0
+	var label := "Next:" if not remaining.is_empty() else "Last trays!"
+	var lw := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 24).x
+	var r := 11.0
+	var total := lw + 12.0 + remaining.size() * (r * 2.0 + 8.0)
+	var x := area.position.x + (area.size.x - total) / 2.0
+	draw_string(font, Vector2(x, y + 8.0), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Color(1, 1, 1, 0.6))
+	x += lw + 12.0 + r
+	for c in remaining:
+		Marble.paint(self, Vector2(x, y), r, Palette.get_color(c))
+		x += r * 2.0 + 8.0
+
+
+# ---------------------------------------------------------------- input
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not running:
+		return
+	if event is InputEventScreenTouch and event.pressed:
+		var p := to_local(event.position)
+		for c in cols.size():
+			if not cols[c].is_empty() and _crate_rect(c).has_point(p):
+				get_viewport().set_input_as_handled()
+				try_open(c)
+				return
+
+
+func free_slots() -> int:
+	var used := pending.size()
+	for m in belt_marbles:
+		if m:
+			used += 1
+	return belt_marbles.size() - used
+
+
+func can_open(c: int) -> bool:
+	if cols[c].is_empty():
+		return false
+	var cr: Crate = cols[c][0]
+	return opened >= cr.lock and free_slots() >= cr.colors.size()
+
+
+func try_open(c: int) -> bool:
+	if not running or cols[c].is_empty():
+		return false
+	var cr: Crate = cols[c][0]
+	if opened < cr.lock:
+		_reject(cr)
+		return false
+	if free_slots() < cr.colors.size():
+		_reject(cr)
+		belt.flash = 1.0
+		return false
+	opened += 1
+	var pos := cr.marble_positions()
+	for j in cr.colors.size():
+		var m := Marble.new()
+		m.color_id = cr.colors[j]
+		m.radius = belt.marble_r
+		m.position = cr.position + pos[j]
+		add_child(m)
+		pending.append(m)
+	cols[c].pop_front()
+	var t := create_tween()
+	t.tween_property(cr, "scale", Vector2(1.15, 0.0), 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
+	t.tween_callback(cr.queue_free)
+	_layout(true)
+	_refresh_crates()
+	Sfx.play("pick")
+	GameData.vibrate(15)
+	crate_opened.emit()
+	return true
+
+
+func _reject(cr: Crate) -> void:
+	cr.shake()
+	Sfx.play("error")
+	GameData.vibrate(40)
+
+
+func _refresh_crates() -> void:
+	for col in cols:
+		for d in col.size():
+			var cr: Crate = col[d]
+			cr.is_front = d == 0
+			cr.locked_remaining = maxi(0, cr.lock - opened)
+	queue_redraw()
+
+
+func _sync_belt_info() -> void:
+	belt.pickup_colors.clear()
+	for tr in trays:
+		belt.pickup_colors.append(tr.color_id if not tr.closing else -1)
+	belt.used = belt_marbles.size() - free_slots() - pending.size()
+
+
+# ---------------------------------------------------------------- simulation
+
+func _process(delta: float) -> void:
+	if belt == null:
+		return
+	var L := belt.length()
+	var sp := belt.spacing()
+	var ds := belt.speed * delta
+	var old := belt.offset
+	belt.offset = fposmod(old + ds, L)
+	for i in belt_marbles.size():
+		var s_old := fposmod(old + i * sp, L)
+		if belt_marbles[i] == null and not pending.is_empty() and _crossed(s_old, ds, belt.entry_s, L):
+			belt_marbles[i] = pending.pop_front()
+		var m: Marble = belt_marbles[i]
+		if m == null:
+			continue
+		var t := tray_for(m.color_id)
+		if t != -1 and _crossed(s_old, ds, belt.pickup_s[t], L):
+			var tr := trays[t]
+			belt_marbles[i] = null
+			tr.filled.append(m)
+			m.z_index = 3
+			Sfx.play("drop", randf_range(0.95, 1.12))
+			if tr.room() == 0:
+				_close_tray(t)
+
+	for i in belt_marbles.size():
+		var m: Marble = belt_marbles[i]
+		if m:
+			m.follow(belt.point_at(belt.slot_s(i)), delta, 26.0, 18.0)
+	for k in pending.size():
+		pending[k].follow(_hopper_pos(k), delta, 12.0)
+	for tr in trays:
+		for j in tr.filled.size():
+			(tr.filled[j] as Marble).follow(tr.slot_pos(j), delta, 14.0)
+	_sync_belt_info()
+	if running:
+		_check_jam()
+
+
+## The tray a marble of `color` may drop into: the most-filled open tray of
+## that color (ties: lowest index). Same rule as LevelGenerator._resolve.
+func tray_for(color: int) -> int:
+	var best := -1
+	for t in trays.size():
+		var tr := trays[t]
+		if tr.color_id == color and tr.room() > 0:
+			if best == -1 or tr.filled.size() > trays[best].filled.size():
+				best = t
+	return best
+
+
+static func _crossed(s_old: float, ds: float, p: float, L: float) -> bool:
+	return fposmod(p - s_old, L) < ds
+
+
+func _hopper_pos(k: int) -> Vector2:
+	var d := belt.marble_r * 2.1
+	var e := belt.point_at(belt.entry_s)
+	return e + Vector2((k % 4 - 1.5) * d, -d * (1 + k / 4))
+
+
+func _close_tray(t: int) -> void:
+	var g := _gen
+	var tr := trays[t]
+	tr.closing = true
+	await get_tree().create_timer(0.4).timeout
+	if g != _gen:
+		return
+	Sfx.play("complete")
+	GameData.vibrate(30)
+	_burst(tr.position, tr.color_id)
+	for m in tr.filled:
+		(m as Marble).pop_out()
+	tr.filled.clear()
+	var tw := create_tween()
+	tw.tween_property(tr, "scale", Vector2(1.15, 0.0), 0.15)
+	await tw.finished
+	if g != _gen:
+		return
+	if tray_next < data.trays.size():
+		tr.color_id = data.trays[tray_next]
+		tray_next += 1
+	else:
+		tr.color_id = -1
+	tr.closing = false
+	queue_redraw()
+	var tw2 := create_tween()
+	tw2.tween_property(tr, "scale", Vector2.ONE, 0.3).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	if _all_done():
+		running = false
+		await get_tree().create_timer(0.5).timeout
+		if g == _gen:
+			solved.emit()
+
+
+func _all_done() -> bool:
+	for tr in trays:
+		if tr.color_id >= 0 or tr.closing:
+			return false
+	return tray_next >= data.trays.size()
+
+
+## Jammed = nothing on the conveyor can go anywhere and no crate can be opened.
+func _check_jam() -> void:
+	if not pending.is_empty():
+		return
+	var need := {}
+	for tr in trays:
+		if tr.closing:
+			return
+		if tr.room() > 0:
+			need[tr.color_id] = true
+	for m in belt_marbles:
+		if m and need.has((m as Marble).color_id):
+			return
+	for c in cols.size():
+		if can_open(c):
+			return
+	if _all_done():
+		return
+	running = false
+	belt.flash = 1.0
+	failed.emit()
+
+
+## Booster / continue: make the conveyor longer by `n` slots.
+func add_slots(n: int) -> void:
+	var on_belt: Array = []
+	for m in belt_marbles:
+		if m:
+			on_belt.append(m)
+	var new_size := belt_marbles.size() + n
+	belt_marbles.resize(new_size)
+	belt_marbles.fill(null)
+	for k in on_belt.size():
+		belt_marbles[int(k * new_size / float(on_belt.size()))] = on_belt[k]
+	_fit_marbles()
+	running = true
+
+
+func _burst(at: Vector2, color: int) -> void:
+	var p := CPUParticles2D.new()
+	p.position = at
+	p.z_index = 5
+	p.one_shot = true
+	p.amount = 26
+	p.lifetime = 0.8
+	p.explosiveness = 0.95
+	p.direction = Vector2.UP
+	p.spread = 80.0
+	p.initial_velocity_min = 220.0
+	p.initial_velocity_max = 480.0
+	p.gravity = Vector2(0, 900)
+	p.scale_amount_min = 4.0
+	p.scale_amount_max = 9.0
+	p.color = Palette.get_color(color).lightened(0.2)
+	add_child(p)
+	p.emitting = true
+	get_tree().create_timer(1.5).timeout.connect(p.queue_free)
