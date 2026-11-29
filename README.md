@@ -80,7 +80,8 @@ Last full run: 500/500 levels passed both tests. The largest difficulty step bet
 | `icon.svg`, `assets/icon/` | Logo (SVG sources and the PNGs used for the Android launcher icon) |
 | `tools/build_all.sh`, `tools/build_levels.gd` | Level pack builder |
 | `tools/make_icons.gd` | Renders the logo SVGs to PNG: `godot --headless --path . -s tools/make_icons.gd` |
-| `tools/build_apk.sh` | Exports the Android APK into `build/` |
+| `tools/build_apk.sh` | Debug APK into `build/` |
+| `tools/export_release.sh` | Signed release AAB (Google Play) and APK into `build/` |
 | `tests/` | Pack test, real-time play test, screenshot script |
 | `docs/screenshots/` | Screenshots for this README |
 
@@ -90,17 +91,20 @@ godot --path .        # mouse = touch
 ```
 
 ## Android build
-One-time setup in the Godot editor:
-1. **Editor → Manage Export Templates**: install the templates for your Godot version.
-2. **Editor Settings → Export → Android**: set the Android SDK path, the Java SDK (JDK 17) path and a debug keystore.
+Uses **Godot 4.7** with its Android export templates, the Android SDK and JDK 17
+(paths set once in **Editor Settings → Export → Android**). All output goes to `build/` (git-ignored).
 
-Then build the APK:
-```bash
-GODOT=/path/to/godot tools/build_apk.sh     # → build/marbelt.apk
-adb install -r build/marbelt.apk      # or copy the file to the phone and open it
-```
-`build/` is git-ignored. Before publishing, set your own `package/unique_name` in `export_presets.cfg`,
-create a release keystore and export with `tools/build_apk.sh release` (Google Play wants an `.aab`).
+| Command | Output | Use |
+|---|---|---|
+| `GODOT=/path/to/godot tools/build_apk.sh` | `build/marbelt.apk` | Quick test build (debug key) |
+| `GODOT=/path/to/godot tools/export_release.sh` | `build/marbelt-release.aab` | **Upload to Google Play** |
+| | `build/marbelt-release.apk` | Install on your phone (release key) |
+
+Install on a phone: `adb install -r build/marbelt-release.apk`, or copy the file to the phone and open it.
+
+**Release key.** `keys/marbelt-release.keystore` (alias `marbelt`) and its password `keys/marbelt-release.pass`
+are git-ignored and excluded from the game. Back them up: without them the game can't be updated on Google Play.
+Before every new Play upload, raise `version/code` (and `version/name`) in both presets in `export_presets.cfg`.
 
 ## Renaming the game
 Change `GAME_TITLE` in `scripts/game_data.gd`, `config/name` in `project.godot`,
