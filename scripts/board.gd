@@ -23,6 +23,9 @@ var belt_marbles: Array = []         # Marble or null per slot
 var pending: Array[Marble] = []      # dumped, waiting to enter the conveyor
 var opened := 0
 var crate_step := 130.0
+var peak := 0                        # most marbles the conveyor has held (incl. waiting ones)
+var star_limit := 0                  # peak at or under this (and no booster) = 3 stars
+var _hint_plan: Array = []
 var _gen := 0
 
 
@@ -36,10 +39,14 @@ func setup(level_data: Dictionary, play_area: Rect2) -> void:
 	trays.clear()
 	pending.clear()
 	opened = 0
+	peak = 0
+	star_limit = star_limit_for(data)
+	_hint_plan = []
 
 	belt = Belt.new()
 	add_child(belt)
 	belt.slots = data.slots
+	belt.star_limit = star_limit
 	belt_marbles.resize(data.slots)
 	belt_marbles.fill(null)
 
@@ -66,6 +73,34 @@ func setup(level_data: Dictionary, play_area: Rect2) -> void:
 	_refresh_crates()
 	_sync_belt_info()
 	running = true
+
+
+## 3-star limit: the solver's minimum conveyor plus half of the spare slots.
+## A player who never overfills the conveyor can always reach it.
+static func star_limit_for(d: Dictionary) -> int:
+	var lo: int = d.get("min_slots", d.slots)
+	return lo + ceili((d.slots - lo) / 2.0)
+
+
+## Column the tutorial hand points at: the next openable step of a solution, or -1.
+func hint_column() -> int:
+	if not running or not pending.is_empty():
+		return -1
+	if _hint_plan.is_empty():
+		var plan = LevelGenerator.solve(data, data.slots)
+		_hint_plan = plan if plan != null else []
+	for k in range(mini(opened, _hint_plan.size()), _hint_plan.size()):
+		if can_open(_hint_plan[k]):
+			return _hint_plan[k]
+	for c in cols.size():
+		if can_open(c):
+			return c
+	return -1
+
+
+func front_crate_pos(c: int) -> Vector2:
+	var cr: Crate = cols[c][0]
+	return cr.position + Vector2(cr.size * 0.1, cr.size * 0.42)
 
 
 func set_area(play_area: Rect2) -> void:
@@ -163,7 +198,7 @@ func _draw() -> void:
 	draw_string(font, Vector2(x, y + 8.0), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Color(1, 1, 1, 0.6))
 	x += lw + 12.0 + r
 	for c in remaining:
-		Marble.paint(self, Vector2(x, y), r, Palette.get_color(c))
+		Marble.paint(self, Vector2(x, y), r, Palette.get_color(c), c)
 		x += r * 2.0 + 8.0
 
 
@@ -216,6 +251,8 @@ func try_open(c: int) -> bool:
 		m.position = cr.position + pos[j]
 		add_child(m)
 		pending.append(m)
+	peak = maxi(peak, belt_marbles.size() - free_slots())
+	belt.peak = peak
 	cols[c].pop_front()
 	var t := create_tween()
 	t.tween_property(cr, "scale", Vector2(1.15, 0.0), 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)

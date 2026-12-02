@@ -65,7 +65,7 @@ func _draw() -> void:
 			var c := Palette.get_color(colors[i])
 			if not is_front:
 				c = c.darkened(0.35)
-			Marble.paint(self, pos[i], r, c)
+			Marble.paint(self, pos[i], r, c, colors[i])
 	if hidden:
 		_text("?", Vector2.ZERO, int(s * 0.45), Color.WHITE)
 

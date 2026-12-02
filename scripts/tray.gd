@@ -47,3 +47,5 @@ func _draw() -> void:
 		var p := Vector2(-size.x / 2.0 + cell * (i + 0.5), 0)
 		draw_circle(p, minf(cell, size.y) * 0.34, c.darkened(0.75))
 		draw_arc(p, minf(cell, size.y) * 0.34, 0, TAU, 24, Color(c, 0.5), 2.0, true)
+		if GameData.symbols_on:
+			Palette.draw_symbol(self, p, minf(cell, size.y) * 0.15, color_id, Color(c, 0.45))

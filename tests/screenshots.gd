@@ -31,12 +31,15 @@ func _run() -> void:
 	var b = game.board
 	b.solved.connect(func(): result = "WIN")
 	b.failed.connect(func(): result = "JAM")
-	var plan = LevelGenerator.solve(b.data, b.data.slots)
+	await _wait(20)
+	_snap("game_start")
+	# patient play on the smallest-conveyor plan, so the level ends with 3 stars
+	var plan = LevelGenerator.solve(b.data, b.data.min_slots)
 	print("plan: ", plan)
 	var shot_mid := false
 	for c in plan:
 		var waited := 0
-		while not b.can_open(c) and result == "running" and waited < 1200:
+		while (not b.can_open(c) or not _settled(b)) and result == "running" and waited < 3600:
 			await process_frame
 			waited += 1
 		b.try_open(c)
@@ -53,3 +56,15 @@ func _run() -> void:
 	_snap("game_end")
 	print("RESULT level %d: %s" % [level, result])
 	quit()
+
+
+func _settled(b) -> bool:
+	if not b.pending.is_empty():
+		return false
+	for tr in b.trays:
+		if tr.closing:
+			return false
+	for m in b.belt_marbles:
+		if m and b.tray_for(m.color_id) != -1:
+			return false
+	return true

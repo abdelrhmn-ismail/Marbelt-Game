@@ -15,6 +15,8 @@ var entry_s := 0.0
 var pickup_s: Array[float] = []
 var pickup_colors: Array[int] = []
 var used := 0
+var peak := 0
+var star_limit := 0
 var flash := 0.0
 
 
@@ -100,6 +102,11 @@ func _draw() -> void:
 	var tw := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 	var col_txt := Color(1, 1, 1, 0.85).lerp(Color("#ff4d5e"), clampf(float(used) / slots * 1.6 - 0.6, 0.0, 1.0))
 	draw_string(font, center + Vector2(-tw / 2.0, fs * 0.35), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col_txt)
-	var sub := "conveyor"
-	var sw := font.get_string_size(sub, HORIZONTAL_ALIGNMENT_LEFT, -1, 22).x
-	draw_string(font, center + Vector2(-sw / 2.0, 44), sub, HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(1, 1, 1, 0.45))
+	# 3-star hint: a small star + "max N"; turns grey once the peak went over it
+	var ok := peak <= star_limit
+	var sub := "max %d" % star_limit
+	var sw := font.get_string_size(sub, HORIZONTAL_ALIGNMENT_LEFT, -1, 24).x
+	var sc := StarRow.GOLD if ok else Color(1, 1, 1, 0.3)
+	var x := center.x - (sw + 30.0) / 2.0
+	draw_colored_polygon(Palette.star_points(Vector2(x + 11.0, center.y + 38.0), 12.0, 5.5), sc)
+	draw_string(font, Vector2(x + 30.0, center.y + 46.0), sub, HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Color(sc, 0.9 if ok else 0.45))

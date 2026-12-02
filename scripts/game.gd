@@ -4,6 +4,12 @@ extends Control
 const TOP_BAR_H := 170.0
 const BOTTOM_BAR_H := 190.0
 const EXTRA_SLOTS := 5
+const TUTORIAL_LEVELS := 3
+const TIPS := [
+	"Tap the crate to drop its marbles on the conveyor!",
+	"Each marble drops into the tray of its color.",
+	"Don't overfill the conveyor: if nothing fits, it jams!",
+]
 
 var board: Board
 var level_data: Dictionary
@@ -14,6 +20,11 @@ var win_layer: Control
 var fail_layer: Control
 var fail_continue_btn: Button
 var slots_booster_left := 0
+var booster_used := false
+var star_row: StarRow
+var win_stars: StarRow
+var earned_stars := 0
+var hand: TutorialHand
 
 
 func _ready() -> void:
@@ -22,7 +33,6 @@ func _ready() -> void:
 	add_child(board)
 	board.solved.connect(_on_solved)
 	board.failed.connect(_on_failed)
-	board.crate_opened.connect(func(): tip_label.visible = false)
 	_build_top_bar()
 	_build_bottom_bar()
 	win_layer = _build_popup("Level Complete!", UI.ACCENT, [["Next Level", UI.ACCENT, _on_next]])
@@ -31,6 +41,15 @@ func _ready() -> void:
 		["Retry", Color("#4a5bd4"), _start],
 	])
 	fail_continue_btn = fail_layer.get_node("Box").get_child(2) as Button
+	win_stars = StarRow.new()
+	win_stars.star_size = 56.0
+	win_stars.gap = 18.0
+	var win_box := win_layer.get_node("Box")
+	win_box.add_child(win_stars)
+	win_box.move_child(win_stars, 1)
+	hand = TutorialHand.new()
+	hand.visible = false
+	add_child(hand)
 	get_viewport().size_changed.connect(func(): board.set_area(_board_area()))
 	_load_level()
 
@@ -49,10 +68,37 @@ func _start() -> void:
 	win_layer.visible = false
 	fail_layer.visible = false
 	slots_booster_left = 1
+	booster_used = false
 	level_label.text = "Level %d" % GameData.level
-	tip_label.visible = GameData.level <= 2
+	var tutorial := GameData.level <= TUTORIAL_LEVELS
+	tip_label.visible = tutorial
+	if tutorial:
+		tip_label.text = TIPS[GameData.level - 1]
 	board.setup(level_data, _board_area())
 	_refresh_tools()
+
+
+## Stars for the run so far: 1 if a booster/continue was used, otherwise
+## 3 while the conveyor peak stayed within the limit, else 2.
+func current_stars() -> int:
+	if booster_used:
+		return 1
+	return 3 if board.peak <= board.star_limit else 2
+
+
+func _process(_delta: float) -> void:
+	if board.running:
+		star_row.count = current_stars()
+	var col := -1
+	if GameData.level <= TUTORIAL_LEVELS and not win_layer.visible and not fail_layer.visible:
+		col = board.hint_column()
+	if col >= 0:
+		hand.target = board.front_crate_pos(col)
+		if not hand.visible:
+			hand.position = hand.target
+		hand.visible = true
+	else:
+		hand.visible = false
 
 
 func _build_top_bar() -> void:
@@ -69,18 +115,26 @@ func _build_top_bar() -> void:
 	home.pressed.connect(func(): get_tree().change_scene_to_file("res://scenes/menu.tscn"))
 	bar.add_child(home)
 
-	level_label = UI.label("Level 1", 52, Color.WHITE, 12)
-	level_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	bar.add_child(level_label)
+	var mid := VBoxContainer.new()
+	mid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mid.add_theme_constant_override("separation", 0)
+	mid.alignment = BoxContainer.ALIGNMENT_CENTER
+	bar.add_child(mid)
+	level_label = UI.label("Level 1", 50, Color.WHITE, 12)
+	mid.add_child(level_label)
+	star_row = StarRow.new()
+	star_row.star_size = 15.0
+	star_row.gap = 6.0
+	mid.add_child(star_row)
 
 	var restart := UI.button("↻", Color("#4a5bd4"), 48, Vector2(100, 100))
 	restart.pressed.connect(_start)
 	bar.add_child(restart)
 
-	tip_label = UI.label("Tap a front crate to drop its marbles on the conveyor!", 26, Color(1, 1, 1, 0.9))
+	tip_label = UI.label("", 26, Color(1, 1, 1, 0.9))
 	tip_label.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
-	tip_label.offset_top = 150
-	tip_label.offset_bottom = 190
+	tip_label.offset_top = 158
+	tip_label.offset_bottom = 198
 	add_child(tip_label)
 
 
@@ -103,7 +157,7 @@ func _build_popup(title: String, title_color: Color, buttons: Array) -> Control:
 	add_child(layer)
 
 	var dim := ColorRect.new()
-	dim.color = Color(0.02, 0.03, 0.12, 0.72)
+	dim.color = Color(0.02, 0.03, 0.12, 0.86)
 	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	layer.add_child(dim)
 
@@ -121,6 +175,8 @@ func _build_popup(title: String, title_color: Color, buttons: Array) -> Control:
 	box.add_child(UI.label(title, 62, title_color, 16))
 	var sub := UI.label("", 32, Color.WHITE)
 	sub.name = "Sub"
+	sub.autowrap_mode = TextServer.AUTOWRAP_WORD
+	sub.custom_minimum_size = Vector2(600, 0)
 	box.add_child(sub)
 	for b in buttons:
 		var btn := UI.button(b[0], b[1], 42, Vector2(440, 120))
@@ -152,6 +208,7 @@ func _on_slots_booster() -> void:
 	if slots_booster_left <= 0:
 		return
 	slots_booster_left -= 1
+	booster_used = true
 	board.add_slots(EXTRA_SLOTS)
 	_refresh_tools()
 
@@ -172,11 +229,26 @@ func _on_solved() -> void:
 	Sfx.play("win")
 	GameData.vibrate(60)
 	_confetti()
-	_show_popup(win_layer, "All marbles sorted!")
+	earned_stars = current_stars()
+	star_row.count = earned_stars
+	var msg := "Perfect! Max %d on the conveyor." % board.star_limit
+	if earned_stars == 2:
+		msg = "Max %d on the conveyor = 3 stars." % board.star_limit
+	elif earned_stars == 1:
+		msg = "Win without +Slots for more stars."
+	_show_popup(win_layer, msg)
+	win_stars.count = earned_stars
+	win_stars.shown = 0.0
+	var t := create_tween()
+	t.tween_interval(0.35)
+	for i in earned_stars:
+		t.tween_property(win_stars, "shown", i + 1.0, 0.22).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		t.tween_callback(Sfx.play.bind("drop", 1.0 + i * 0.18))
+	t.tween_callback(func(): win_stars.shown = 3.0)
 
 
 func _on_next() -> void:
-	GameData.complete_level()
+	GameData.complete_level(earned_stars)
 	_load_level()
 
 

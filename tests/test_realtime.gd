@@ -1,9 +1,13 @@
 extends SceneTree
 ## Plays levels through the REAL game scene (conveyor timing, taps, trays).
 ## For each level:
-##   a) "smart" run: opens crates in the solver's order -> must WIN
+##   a) "smart" run: follows the solver's plan for the SMALLEST conveyor and
+##      waits for the conveyor to settle before each tap -> must WIN with
+##      3 stars, and the conveyor peak must stay within min_slots (proves the
+##      3-star limit is reachable and the real game matches the solver).
 ##   b) "random" run: opens random openable crates      -> must end in WIN or JAM
 ##      (never stuck); on JAM it uses Continue (+slots) once and keeps playing.
+##      Stars must be 1 after a Continue, 2 or 3 otherwise.
 ## Run: godot --headless --fixed-fps 60 --path . -s tests/test_realtime.gd -- [from] [to] [step]
 
 const FRAME_CAP := 60 * 60 * 6   # 6 game-minutes per run
@@ -31,7 +35,8 @@ func _run() -> void:
 	b.failed.connect(func(): result = "JAM")
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 12345
-	var stats := {"smart_win": 0, "rand_win": 0, "rand_jam": 0, "continue_win": 0}
+	var stats := {"smart_win": 0, "rand_win": 0, "rand_jam": 0, "continue_win": 0,
+		"rand_3star": 0, "rand_2star": 0}
 	var frames_total := 0
 	for lv in range(from, to + 1, step):
 		root.get_node("/root/GameData").level = lv
@@ -39,10 +44,13 @@ func _run() -> void:
 		await _frames(2)
 		# a) smart run
 		result = ""
-		var plan = LevelGenerator.solve(b.data, b.data.slots)
+		var plan = LevelGenerator.solve(b.data, b.data.min_slots)
 		var f := 0
+		if plan == null:
+			errors.append("level %d: no plan for min_slots %d" % [lv, b.data.min_slots])
+			plan = []
 		for c in plan:
-			while not b.can_open(c) and result == "" and f < FRAME_CAP:
+			while (not b.can_open(c) or not _settled(b)) and result == "" and f < FRAME_CAP:
 				await process_frame
 				f += 1
 			if not b.try_open(c):
@@ -58,6 +66,10 @@ func _run() -> void:
 			errors.append("level %d: smart run ended with '%s' after %d frames" % [lv, result, f])
 		else:
 			stats.smart_win += 1
+			if game.earned_stars != 3:
+				errors.append("level %d: smart run got %d stars (peak %d, limit %d)" % [lv, game.earned_stars, b.peak, b.star_limit])
+			if b.peak > b.data.min_slots:
+				errors.append("level %d: smart run peak %d > min_slots %d" % [lv, b.peak, b.data.min_slots])
 		# b) random run
 		game._start()
 		await _frames(2)
@@ -87,8 +99,16 @@ func _run() -> void:
 			"WIN":
 				if continued:
 					stats.continue_win += 1
+					if game.earned_stars != 1:
+						errors.append("level %d: won after Continue but got %d stars" % [lv, game.earned_stars])
 				else:
 					stats.rand_win += 1
+					if game.earned_stars == 3:
+						stats.rand_3star += 1
+					elif game.earned_stars == 2:
+						stats.rand_2star += 1
+					else:
+						errors.append("level %d: won without booster but got %d stars" % [lv, game.earned_stars])
 			"JAM":
 				stats.rand_jam += 1
 			_:
@@ -100,6 +120,18 @@ func _run() -> void:
 	print("simulated %.1f game-minutes" % (frames_total / 3600.0))
 	print("RESULT: %s (%d problems)" % ["PASS" if errors.is_empty() else "FAIL", errors.size()])
 	quit(0 if errors.is_empty() else 1)
+
+## Nothing on the conveyor can still drop into a tray, and no tray is closing.
+func _settled(b) -> bool:
+	if not b.pending.is_empty():
+		return false
+	for tr in b.trays:
+		if tr.closing:
+			return false
+	for m in b.belt_marbles:
+		if m and b.tray_for(m.color_id) != -1:
+			return false
+	return true
 
 ## On JAM the board must really be stuck: no openable crate and nothing on the
 ## conveyor that an open tray accepts.

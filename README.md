@@ -6,10 +6,10 @@
 Open the crates, send the marbles around the belt, and fill every tray with its color.</p>
 
 <p align="center">
-  <img src="docs/screenshots/menu.png" width="200" alt="Main menu">
-  <img src="docs/screenshots/level_14.png" width="200" alt="Level 14">
-  <img src="docs/screenshots/level_90.png" width="200" alt="Level 90 with mystery crates">
-  <img src="docs/screenshots/level_complete.png" width="200" alt="Level complete">
+  <img src="docs/store/screenshots/1_tutorial.png" width="200" alt="Level 1 with the tutorial hand">
+  <img src="docs/store/screenshots/2_level_40.png" width="200" alt="Level 40">
+  <img src="docs/store/screenshots/3_level_150.png" width="200" alt="Level 150 with a mystery crate">
+  <img src="docs/store/screenshots/4_three_stars.png" width="200" alt="Level complete with 3 stars">
 </p>
 
 Built with **Godot 4** (GDScript, mobile renderer).
@@ -28,6 +28,14 @@ There are no third-party images, fonts or audio files, so there's nothing with s
   fits any tray and no crate can be opened (conveyor jammed).
 - Obstacles: **locked crates** (open after N crates have been opened) and **mystery crates** (colors hidden until front).
 - Booster: **+5 Slots** (1 per level, also offered as "Continue" when jammed).
+- **Stars:** 3 stars if the conveyor never held more than its limit (shown as "★ max N" in the middle of the
+  conveyor), 2 stars for a win without boosters, 1 star after using +5 Slots or Continue. The limit is the
+  solver's minimum conveyor plus half of the spare slots, so 3 stars are always reachable (the real-time test
+  proves it for every level). Best stars per level are saved; the menu shows the total.
+- **Color symbols:** every color has its own symbol (heart, triangle, star, square, ring, diamond, plus, dot,
+  cross, hexagon, down triangle, bars) on marbles and trays, so similar colors are easy to tell apart and the
+  game is playable with color blindness. Can be turned off in the menu.
+- **Tutorial:** on levels 1–3 a hand shows which crate to tap next, with a tip for each level.
 
 ## Levels
 The game ships **500 pre-built levels** in `data/levels.json`. Past level 500, levels are generated on the fly
@@ -56,8 +64,9 @@ Bump `PACK_VERSION` in `level_generator.gd` when the format or rules change.
 # never easier than the previous level, small steps, and 25-level block averages that keep rising.
 godot --headless --path . -s tests/test_levels.gd
 
-# Plays levels in the real game scene at 60 fps: a solver-guided player must win every level,
-# and a random player must end in a clean win or a real jam (never stuck).
+# Plays levels in the real game scene at 60 fps: a patient solver-guided player must win every
+# level with 3 stars (conveyor peak within min_slots), and a random player must end in a clean
+# win or a real jam (never stuck), with the right stars (1 after Continue, else 2 or 3).
 godot --headless --fixed-fps 60 --path . -s tests/test_realtime.gd -- 1 500
 
 # Auto-plays one level with a window and saves screenshots (to $SHOT_DIR or user://)
@@ -80,10 +89,13 @@ Last full run: 500/500 levels passed both tests. The largest difficulty step bet
 | `icon.svg`, `assets/icon/` | Logo (SVG sources and the PNGs used for the Android launcher icon) |
 | `tools/build_all.sh`, `tools/build_levels.gd` | Level pack builder |
 | `tools/make_icons.gd` | Renders the logo SVGs to PNG: `godot --headless --path . -s tools/make_icons.gd` |
+| `tools/make_store_art.gd`, `tools/store_art.gd` | Google Play feature graphic (1024×500) |
+| `tools/make_store_shots.gd` | Google Play phone screenshots (1080×1920), played in an off-screen viewport |
 | `tools/build_apk.sh` | Debug APK into `build/` |
 | `tools/export_release.sh` | Signed release AAB (Google Play) and APK into `build/` |
 | `tests/` | Pack test, real-time play test, screenshot script |
-| `docs/screenshots/` | Screenshots for this README |
+| `docs/store/` | Google Play listing: texts (EN/AR), feature graphic, screenshots, content answers |
+| `PRIVACY.md` | Privacy policy (the URL for Google Play) |
 
 ## Run on desktop
 ```bash
