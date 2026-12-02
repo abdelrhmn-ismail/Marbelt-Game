@@ -14,8 +14,9 @@ Open the crates, send the marbles around the belt, and fill every tray with its 
 
 Built with **Godot 4** (GDScript, mobile renderer).
 
-All art, the logo and all sounds are original and made in this project: pieces are drawn in code (`_draw()`),
-the logo is a hand-written SVG, and sound effects are synthesized at startup (`scripts/sfx.gd`).
+All art, the logo, the music and all sounds are original and made in this project: pieces are drawn in code
+(`_draw()`), the logo is a hand-written SVG, sound effects are synthesized at startup (`scripts/sfx.gd`) and the
+music is composed and synthesized by `tools/make_music.gd`.
 There are no third-party images, fonts or audio files, so there's nothing with someone else's copyright.
 
 ## How to play
@@ -27,7 +28,14 @@ There are no third-party images, fonts or audio files, so there's nothing with s
 - You can't open a crate if its marbles don't fit on the conveyor. The level is **lost** when nothing on the conveyor
   fits any tray and no crate can be opened (conveyor jammed).
 - Obstacles: **locked crates** (open after N crates have been opened) and **mystery crates** (colors hidden until front).
-- Booster: **+5 Slots** (1 per level, also offered as "Continue" when jammed).
+- **Coins and boosters:** a win pays 10 + 5 per star coins. Boosters can be owned or bought with coins:
+  **+5 Slots** (60, plus 1 free per level; also offered as "Continue" when jammed), **Magnet** (90: picks the
+  color with the most marbles on the conveyor and completes one tray of it, from the conveyor first, then
+  from the crates) and **Reveal** (40: shows every mystery crate). New players start with 50 coins,
+  1 Magnet and 1 Reveal. Any booster limits the level to 1 star.
+- **Areas:** every 25 levels the background changes (Ocean, Forest, Sunset, Night Sky, Candy, Desert,
+  Glacier, Volcano, then it repeats), with a "New area" banner.
+- **Music:** a calm original loop (`assets/audio/music.wav`, made by `tools/make_music.gd`), on/off in the menu.
 - **Stars:** 3 stars if the conveyor never held more than its limit (shown as "★ max N" in the middle of the
   conveyor), 2 stars for a win without boosters, 1 star after using +5 Slots or Continue. The limit is the
   solver's minimum conveyor plus half of the spare slots, so 3 stars are always reachable (the real-time test
@@ -69,10 +77,15 @@ godot --headless --path . -s tests/test_levels.gd
 # win or a real jam (never stuck), with the right stars (1 after Continue, else 2 or 3).
 godot --headless --fixed-fps 60 --path . -s tests/test_realtime.gd -- 1 500
 
+# Boosters in the real game: random play firing Magnet / Reveal / Continue; colors must stay
+# balanced, every level must end cleanly, buying without coins must change nothing.
+godot --headless --fixed-fps 60 --path . -s tests/test_boosters.gd -- 1 500 5
+
 # Auto-plays one level with a window and saves screenshots (to $SHOT_DIR or user://)
 godot --path . -s tests/screenshots.gd -- 12
 ```
-Last full run: 500/500 levels passed both tests. The largest difficulty step between neighbouring levels was 0.059.
+Tests and tools use their own save file (`user://test_save.cfg`), never the player's.
+Last full run: 500/500 levels passed the pack and real-time tests, 100/100 levels the booster test. The largest difficulty step between neighbouring levels was 0.059.
 
 ## Project layout
 | Path | Purpose |
@@ -84,12 +97,14 @@ Last full run: 500/500 levels passed both tests. The largest difficulty step bet
 | `scripts/crate.gd`, `scripts/tray.gd`, `scripts/marble.gd` | Procedurally drawn pieces |
 | `scripts/level_generator.gd` | Difficulty curve, level generator, solver, difficulty measure, pack loader |
 | `scripts/game_data.gd` | Autoload: save data (`user://save.cfg`), settings, game title |
-| `scripts/sfx.gd` | Autoload: synthesized sound effects (click, crate, marble drop, tray chime, win, jam) |
+| `scripts/sfx.gd` | Autoload: synthesized sound effects (click, crate, marble drop, tray chime, win, jam) and the music player |
+| `scripts/star_row.gd`, `scripts/tutorial_hand.gd` | Star rating row and the tutorial pointing hand |
 | `data/levels.json` | The 500-level pack |
 | `icon.svg`, `assets/icon/` | Logo (SVG sources and the PNGs used for the Android launcher icon) |
 | `tools/build_all.sh`, `tools/build_levels.gd` | Level pack builder |
 | `tools/make_icons.gd` | Renders the logo SVGs to PNG: `godot --headless --path . -s tools/make_icons.gd` |
 | `tools/make_store_art.gd`, `tools/store_art.gd` | Google Play feature graphic (1024×500) |
+| `tools/make_music.gd` | Composes the background music loop: `godot --headless --path . -s tools/make_music.gd` |
 | `tools/make_store_shots.gd` | Google Play phone screenshots (1080×1920), played in an off-screen viewport |
 | `tools/build_apk.sh` | Debug APK into `build/` |
 | `tools/export_release.sh` | Signed release AAB (Google Play) and APK into `build/` |

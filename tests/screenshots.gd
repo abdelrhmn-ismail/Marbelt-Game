@@ -21,6 +21,7 @@ func _wait(frames: int) -> void:
 func _run() -> void:
 	var args := OS.get_cmdline_user_args()
 	var level := int(args[0]) if args.size() > 0 else 12
+	root.get_node("/root/GameData").use_test_save()
 	change_scene_to_file("res://scenes/menu.tscn")
 	await _wait(30)
 	_snap("menu")

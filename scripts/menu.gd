@@ -6,10 +6,11 @@ var _time := 0.0
 var sound_btn: Button
 var vib_btn: Button
 var sym_btn: Button
+var music_btn: Button
 
 
 func _ready() -> void:
-	add_child(UI.background())
+	add_child(UI.background(GameData.level))
 
 	var deco := Node2D.new()
 	add_child(deco)
@@ -45,18 +46,27 @@ func _ready() -> void:
 	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	box.add_child(spacer)
 
-	if GameData.total_stars() > 0:
-		var stars := HBoxContainer.new()
-		stars.alignment = BoxContainer.ALIGNMENT_CENTER
-		stars.add_theme_constant_override("separation", 10)
-		stars.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var star := StarRow.new()
-		star.total = 1
-		star.count = 1
-		star.star_size = 22.0
-		stars.add_child(star)
-		stars.add_child(UI.label(str(GameData.total_stars()), 40, Color.WHITE, 8))
-		box.add_child(stars)
+	# stars and coins
+	var stats := HBoxContainer.new()
+	stats.alignment = BoxContainer.ALIGNMENT_CENTER
+	stats.add_theme_constant_override("separation", 10)
+	stats.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var star := StarRow.new()
+	star.total = 1
+	star.count = 1
+	star.star_size = 22.0
+	stats.add_child(star)
+	stats.add_child(UI.label(str(GameData.total_stars()), 40, Color.WHITE, 8))
+	var gap := Control.new()
+	gap.custom_minimum_size = Vector2(36, 0)
+	stats.add_child(gap)
+	var coin := TextureRect.new()
+	coin.texture = UI.coin_texture(42)
+	coin.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
+	stats.add_child(coin)
+	stats.add_child(UI.label(str(GameData.coins), 40, Color.WHITE, 8))
+	box.add_child(stats)
+	box.add_child(UI.label("Area: %s" % UI.area_name(GameData.level), 28, Color(1, 1, 1, 0.7)))
 
 	var play := UI.button("Play  ·  Level %d" % GameData.level, UI.ACCENT, 52, Vector2(480, 150))
 	play.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
@@ -67,38 +77,43 @@ func _ready() -> void:
 	pulse.tween_property(play, "scale", Vector2(1.05, 1.05), 0.6).set_trans(Tween.TRANS_SINE)
 	pulse.tween_property(play, "scale", Vector2.ONE, 0.6).set_trans(Tween.TRANS_SINE)
 
-	var row := HBoxContainer.new()
-	row.alignment = BoxContainer.ALIGNMENT_CENTER
-	row.add_theme_constant_override("separation", 20)
-	box.add_child(row)
-	sound_btn = UI.button("", Color("#4a5bd4"), 32, Vector2(220, 90))
-	sound_btn.pressed.connect(func():
-		GameData.sound_on = not GameData.sound_on
-		GameData.save_data()
-		_refresh())
-	row.add_child(sound_btn)
-	vib_btn = UI.button("", Color("#4a5bd4"), 32, Vector2(220, 90))
-	vib_btn.pressed.connect(func():
-		GameData.vibration_on = not GameData.vibration_on
-		GameData.save_data()
-		_refresh())
-	row.add_child(vib_btn)
-	sym_btn = UI.button("", Color("#4a5bd4"), 32, Vector2(460, 90))
-	sym_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	sym_btn.pressed.connect(func():
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 20)
+	grid.add_theme_constant_override("v_separation", 18)
+	grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	box.add_child(grid)
+	sound_btn = _toggle(grid, func(): GameData.sound_on = not GameData.sound_on)
+	music_btn = _toggle(grid, func():
+		GameData.music_on = not GameData.music_on
+		Sfx.update_music())
+	vib_btn = _toggle(grid, func(): GameData.vibration_on = not GameData.vibration_on)
+	sym_btn = _toggle(grid, func():
 		GameData.symbols_on = not GameData.symbols_on
-		GameData.save_data()
 		for m in _marbles:
-			m.queue_redraw()
-		_refresh())
-	box.add_child(sym_btn)
+			m.queue_redraw())
 	_refresh()
 
 
+func _toggle(parent: Control, flip: Callable) -> Button:
+	var b := UI.button("", Color("#4a5bd4"), 30, Vector2(250, 86))
+	b.pressed.connect(func():
+		flip.call()
+		GameData.save_data()
+		_refresh())
+	parent.add_child(b)
+	return b
+
+
 func _refresh() -> void:
-	sound_btn.text = "Sound: %s" % ("On" if GameData.sound_on else "Off")
-	vib_btn.text = "Vibrate: %s" % ("On" if GameData.vibration_on else "Off")
-	sym_btn.text = "Color symbols: %s" % ("On" if GameData.symbols_on else "Off")
+	sound_btn.text = "Sound: %s" % _on_off(GameData.sound_on)
+	music_btn.text = "Music: %s" % _on_off(GameData.music_on)
+	vib_btn.text = "Vibrate: %s" % _on_off(GameData.vibration_on)
+	sym_btn.text = "Symbols: %s" % _on_off(GameData.symbols_on)
+
+
+static func _on_off(v: bool) -> String:
+	return "On" if v else "Off"
 
 
 func _process(delta: float) -> void:

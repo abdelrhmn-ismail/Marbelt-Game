@@ -20,7 +20,7 @@ godot --path . --resolution 540x960 -s tools/make_store_shots.gd   # phone scree
 - **Category:** Game → Puzzle
 - **Tags:** Puzzle, Casual, Offline, Relaxing
 - **Contains ads:** No
-- **In-app purchases:** No
+- **In-app purchases:** No (coins are earned by playing only)
 - **Privacy policy URL:** https://github.com/abdelrhmn-ismail/Marbelt-Game/blob/main/PRIVACY.md
 
 ## English
@@ -41,8 +41,9 @@ godot --path . --resolution 540x960 -s tools/make_store_shots.gd   # phone scree
 > • Locked crates and mystery crates keep things fresh
 > • Earn up to 3 stars per level by keeping the belt under its limit
 > • Color symbols on every marble, so similar colors are easy to tell apart
-> • +5 Slots booster when you need a little more room
-> • Satisfying sounds and haptics
+> • Earn coins and use boosters: +5 Slots, Magnet and Reveal
+> • 8 areas with their own colors, a new one every 25 levels
+> • Calm original music, satisfying sounds and haptics
 > • Works offline, no ads, no tracking
 >
 > Plan ahead, keep the belt moving, and sort them all!
@@ -65,8 +66,9 @@ godot --path . --resolution 540x960 -s tools/make_store_shots.gd   # phone scree
 > • صناديق مقفولة وصناديق مفاجأة
 > • اكسب لحد 3 نجوم في كل مرحلة لو حافظت على السير تحت الحد
 > • علامة على كل لون عشان الألوان القريبة من بعض تبقى سهلة
-> • مساعدة +5 أماكن لما تحتاج مساحة زيادة
-> • أصوات واهتزاز ممتعين
+> • اجمع عملات واستخدم المساعدات: +5 أماكن، والمغناطيس، والكشف
+> • 8 مناطق بألوان مختلفة، منطقة جديدة كل 25 مرحلة
+> • موسيقى هادية من تأليفنا، وأصوات واهتزاز ممتعين
 > • بتشتغل من غير إنترنت، من غير إعلانات، ومن غير تتبع
 
 ## App content answers

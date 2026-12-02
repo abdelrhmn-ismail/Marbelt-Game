@@ -18,6 +18,7 @@ var running := false
 var belt: Belt
 var cols: Array = []                 # Array[Array[Crate]], index 0 = front
 var trays: Array[Tray] = []
+var tray_queue: Array = []           # tray colors in order (own copy: the magnet removes entries)
 var tray_next := 0
 var belt_marbles: Array = []         # Marble or null per slot
 var pending: Array[Marble] = []      # dumped, waiting to enter the conveyor
@@ -61,10 +62,11 @@ func setup(level_data: Dictionary, play_area: Rect2) -> void:
 			col.append(cr)
 		cols.append(col)
 
+	tray_queue = data.trays.duplicate()
 	for t in data.active:
 		var tr := Tray.new()
 		tr.cap = data.tray_cap
-		tr.color_id = data.trays[t]
+		tr.color_id = tray_queue[t]
 		add_child(tr)
 		trays.append(tr)
 	tray_next = data.active
@@ -188,7 +190,7 @@ func _draw() -> void:
 	# upcoming trays preview
 	if trays.is_empty():
 		return
-	var remaining: Array = data.trays.slice(tray_next, tray_next + 8)
+	var remaining: Array = tray_queue.slice(tray_next, tray_next + 8)
 	var y := trays[0].position.y + trays[0].size.y / 2.0 + 34.0
 	var label := "Next:" if not remaining.is_empty() else "Last trays!"
 	var lw := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 24).x
@@ -368,8 +370,8 @@ func _close_tray(t: int) -> void:
 	await tw.finished
 	if g != _gen:
 		return
-	if tray_next < data.trays.size():
-		tr.color_id = data.trays[tray_next]
+	if tray_next < tray_queue.size():
+		tr.color_id = tray_queue[tray_next]
 		tray_next += 1
 	else:
 		tr.color_id = -1
@@ -388,7 +390,7 @@ func _all_done() -> bool:
 	for tr in trays:
 		if tr.color_id >= 0 or tr.closing:
 			return false
-	return tray_next >= data.trays.size()
+	return tray_next >= tray_queue.size()
 
 
 ## Jammed = nothing on the conveyor can go anywhere and no crate can be opened.
@@ -448,3 +450,142 @@ func _burst(at: Vector2, color: int) -> void:
 	add_child(p)
 	p.emitting = true
 	get_tree().create_timer(1.5).timeout.connect(p.queue_free)
+
+
+# ---------------------------------------------------------------- boosters
+
+func has_hidden_crates() -> bool:
+	for col in cols:
+		for cr in col:
+			if (cr as Crate).mystery and not cr.is_front:
+				return true
+	return false
+
+
+## Reveal booster: shows the colors of every mystery crate.
+func reveal() -> bool:
+	if not running or not has_hidden_crates():
+		return false
+	for col in cols:
+		for cr in col:
+			if cr.mystery:
+				cr.mystery = false
+				cr.queue_redraw()
+				_burst(cr.position, 10)
+	Sfx.play("complete", 1.2)
+	return true
+
+
+## Magnet booster: picks the color with the most marbles on the conveyor and
+## completes one tray of that color with marbles from the conveyor first, then
+## from the crates. Frees conveyor space without breaking the color counts.
+func magnet() -> bool:
+	if not running:
+		return false
+	var counts := {}
+	for m in belt_marbles + pending:
+		if m:
+			counts[m.color_id] = int(counts.get(m.color_id, 0)) + 1
+	var best := -1
+	for c in counts:
+		if best == -1 or counts[c] > counts[best]:
+			best = c
+	if best == -1:   # empty conveyor: help the fullest open tray instead
+		for tr in trays:
+			if tr.room() > 0 and (best == -1 or tr.filled.size() > 0):
+				best = tr.color_id
+	if best == -1:
+		return false
+	return _magnet_color(best)
+
+
+func _magnet_color(color: int) -> bool:
+	var target := tray_for(color)
+	var need := 0
+	if target != -1:
+		need = trays[target].room()
+	else:
+		var k := tray_queue.find(color, tray_next)
+		if k == -1:
+			return false
+		tray_queue.remove_at(k)
+		need = data.tray_cap
+	var taken: Array[Marble] = []
+	for i in belt_marbles.size():
+		if taken.size() < need and belt_marbles[i] and belt_marbles[i].color_id == color:
+			taken.append(belt_marbles[i])
+			belt_marbles[i] = null
+	for m in pending.duplicate():
+		if taken.size() < need and m.color_id == color:
+			pending.erase(m)
+			taken.append(m)
+	for col in cols:
+		for cr in col.duplicate():
+			while taken.size() < need and cr.colors.has(color):
+				var j: int = cr.colors.find(color)
+				var m := Marble.new()
+				m.color_id = color
+				m.radius = belt.marble_r
+				m.position = cr.position + cr.marble_positions()[j]
+				add_child(m)
+				cr.colors.remove_at(j)
+				taken.append(m)
+			if cr.colors.is_empty():
+				col.erase(cr)
+				cr.queue_free()
+			else:
+				cr.queue_redraw()
+	if target != -1:
+		var tr := trays[target]
+		for m in taken:
+			tr.filled.append(m)
+			m.z_index = 3
+		if tr.room() == 0:
+			_close_tray(target)
+	else:
+		for m in taken:
+			_burst(m.position, color)
+			m.pop_out()
+	_layout(true)
+	_refresh_crates()
+	Sfx.play("complete", 0.9)
+	GameData.vibrate(30)
+	_finish_if_done.call_deferred()
+	return true
+
+
+## The magnet can remove the last queued tray; end the level if nothing is left.
+func _finish_if_done() -> void:
+	var g := _gen
+	if running and _all_done():
+		running = false
+		await get_tree().create_timer(0.5).timeout
+		if g == _gen:
+			solved.emit()
+
+
+## True when the marbles left in play match exactly what the trays still need,
+## color by color (used by the tests).
+func color_balance_ok() -> bool:
+	var have := {}
+	var need := {}
+	for m in belt_marbles + pending:
+		if m:
+			have[m.color_id] = int(have.get(m.color_id, 0)) + 1
+	for col in cols:
+		for cr in col:
+			for c in cr.colors:
+				have[c] = int(have.get(c, 0)) + 1
+	for tr in trays:
+		if tr.closing or tr.color_id < 0:
+			continue
+		need[tr.color_id] = int(need.get(tr.color_id, 0)) + tr.room()
+	for k in range(tray_next, tray_queue.size()):
+		need[tray_queue[k]] = int(need.get(tray_queue[k], 0)) + data.tray_cap
+	for c in have:
+		if int(need.get(c, 0)) != have[c]:
+			return false
+	for c in need:
+		if int(have.get(c, 0)) != need[c]:
+			return false
+	return true

@@ -1,6 +1,6 @@
 # Marbelt – Privacy Policy
 
-_Last updated: December 2, 2026_
+_Last updated: December 3, 2026_
 
 Marbelt is an offline puzzle game. This policy explains what the game does with your information.
 
@@ -9,7 +9,8 @@ Marbelt is an offline puzzle game. This policy explains what the game does with 
 
 - The game has no accounts, no sign-in, no ads, no analytics and no third-party services.
 - The game does not use the internet. It does not request the internet permission.
-- Your progress and settings (current level, stars, sound, vibration and color-symbol settings) are saved
+- Your progress and settings (current level, stars, coins, boosters, and the sound, music, vibration and
+  color-symbol settings) are saved
   only on your device, in the game's private storage. They are deleted when you uninstall the game.
 
 ## Permissions

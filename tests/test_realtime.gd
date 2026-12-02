@@ -27,6 +27,7 @@ func _run() -> void:
 	var from := int(a[0]) if a.size() > 0 else 1
 	var to := int(a[1]) if a.size() > 1 else LevelGenerator.level_count()
 	var step := int(a[2]) if a.size() > 2 else 1
+	root.get_node("/root/GameData").use_test_save()
 	change_scene_to_file("res://scenes/game.tscn")
 	await _frames(5)
 	var game = current_scene

@@ -15,7 +15,12 @@ var board: Board
 var level_data: Dictionary
 var level_label: Label
 var tip_label: Label
-var slots_btn: Button
+var bg: TextureRect
+var booster_btns := {}      # kind -> Button
+var coin_label: Label
+var area_label: Label
+var area_banner: PanelContainer
+var reward_label: Label
 var win_layer: Control
 var fail_layer: Control
 var fail_continue_btn: Button
@@ -28,11 +33,13 @@ var hand: TutorialHand
 
 
 func _ready() -> void:
-	add_child(UI.background())
+	bg = UI.background(GameData.level)
+	add_child(bg)
 	board = Board.new()
 	add_child(board)
 	board.solved.connect(_on_solved)
 	board.failed.connect(_on_failed)
+	board.crate_opened.connect(_refresh_tools)
 	_build_top_bar()
 	_build_bottom_bar()
 	win_layer = _build_popup("Level Complete!", UI.ACCENT, [["Next Level", UI.ACCENT, _on_next]])
@@ -47,6 +54,35 @@ func _ready() -> void:
 	var win_box := win_layer.get_node("Box")
 	win_box.add_child(win_stars)
 	win_box.move_child(win_stars, 1)
+	var reward := HBoxContainer.new()
+	reward.alignment = BoxContainer.ALIGNMENT_CENTER
+	reward.add_theme_constant_override("separation", 10)
+	var coin := TextureRect.new()
+	coin.texture = UI.coin_texture(44)
+	coin.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
+	reward.add_child(coin)
+	reward_label = UI.label("+0", 40, UI.ACCENT, 8)
+	reward.add_child(reward_label)
+	win_box.add_child(reward)
+	win_box.move_child(reward, 3)
+	area_banner = PanelContainer.new()
+	var panel := StyleBoxFlat.new()
+	panel.bg_color = Color(0.03, 0.05, 0.15, 0.82)
+	panel.set_corner_radius_all(30)
+	panel.content_margin_left = 40
+	panel.content_margin_right = 40
+	panel.content_margin_top = 14
+	panel.content_margin_bottom = 14
+	area_banner.add_theme_stylebox_override("panel", panel)
+	area_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	area_banner.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	area_banner.offset_top = 190
+	area_banner.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	area_banner.z_index = 9
+	area_banner.modulate.a = 0.0
+	add_child(area_banner)
+	area_label = UI.label("", 42, UI.ACCENT, 10)
+	area_banner.add_child(area_label)
 	hand = TutorialHand.new()
 	hand.visible = false
 	add_child(hand)
@@ -69,6 +105,7 @@ func _start() -> void:
 	fail_layer.visible = false
 	slots_booster_left = 1
 	booster_used = false
+	UI.set_area(bg, GameData.level)
 	level_label.text = "Level %d" % GameData.level
 	var tutorial := GameData.level <= TUTORIAL_LEVELS
 	tip_label.visible = tutorial
@@ -76,9 +113,19 @@ func _start() -> void:
 		tip_label.text = TIPS[GameData.level - 1]
 	board.setup(level_data, _board_area())
 	_refresh_tools()
+	if GameData.level > 1 and (GameData.level - 1) % UI.AREA_LEVELS == 0:
+		_show_area_banner()
 
 
-## Stars for the run so far: 1 if a booster/continue was used, otherwise
+func _show_area_banner() -> void:
+	area_label.text = "New area: %s" % UI.area_name(GameData.level)
+	var t := create_tween()
+	t.tween_property(area_banner, "modulate:a", 1.0, 0.4)
+	t.tween_interval(2.2)
+	t.tween_property(area_banner, "modulate:a", 0.0, 0.6)
+
+
+## Stars for the run so far: 1 if any booster/continue was used, otherwise
 ## 3 while the conveyor peak stayed within the limit, else 2.
 func current_stars() -> int:
 	if booster_used:
@@ -122,10 +169,23 @@ func _build_top_bar() -> void:
 	bar.add_child(mid)
 	level_label = UI.label("Level 1", 50, Color.WHITE, 12)
 	mid.add_child(level_label)
+	var info := HBoxContainer.new()
+	info.alignment = BoxContainer.ALIGNMENT_CENTER
+	info.add_theme_constant_override("separation", 8)
+	mid.add_child(info)
 	star_row = StarRow.new()
 	star_row.star_size = 15.0
 	star_row.gap = 6.0
-	mid.add_child(star_row)
+	info.add_child(star_row)
+	var gap := Control.new()
+	gap.custom_minimum_size = Vector2(14, 0)
+	info.add_child(gap)
+	var coin := TextureRect.new()
+	coin.texture = UI.coin_texture(28)
+	coin.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
+	info.add_child(coin)
+	coin_label = UI.label("0", 26, Color.WHITE, 6)
+	info.add_child(coin_label)
 
 	var restart := UI.button("↻", Color("#4a5bd4"), 48, Vector2(100, 100))
 	restart.pressed.connect(_start)
@@ -144,10 +204,14 @@ func _build_bottom_bar() -> void:
 	bar.offset_top = -160
 	bar.offset_bottom = -40
 	bar.alignment = BoxContainer.ALIGNMENT_CENTER
+	bar.add_theme_constant_override("separation", 16)
 	add_child(bar)
-	slots_btn = UI.button("", Color("#3ddc84"), 34, Vector2(320, 110))
-	slots_btn.pressed.connect(_on_slots_booster)
-	bar.add_child(slots_btn)
+	for b in [["slots", Color("#3ddc84")], ["magnet", Color("#ff7a59")], ["reveal", Color("#8f6bff")]]:
+		var btn := UI.button("", b[1], 26, Vector2(205, 116))
+		btn.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		btn.pressed.connect(_use_booster.bind(b[0]))
+		bar.add_child(btn)
+		booster_btns[b[0]] = btn
 
 
 func _build_popup(title: String, title_color: Color, buttons: Array) -> Control:
@@ -199,30 +263,95 @@ func _show_popup(layer: Control, subtitle: String) -> void:
 	t.tween_property(box, "scale", Vector2.ONE, 0.4).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
+const BOOSTER_NAMES := {"slots": "+5 Slots", "magnet": "Magnet", "reveal": "Reveal"}
+
+
 func _refresh_tools() -> void:
-	slots_btn.text = "+%d Slots  (%d)" % [EXTRA_SLOTS, slots_booster_left]
-	slots_btn.disabled = slots_booster_left <= 0
+	coin_label.text = str(GameData.coins)
+	for kind in booster_btns:
+		var btn: Button = booster_btns[kind]
+		var owned := int(GameData.inventory.get(kind, 0))
+		var second := ""
+		btn.icon = null
+		if kind == "slots" and slots_booster_left > 0:
+			second = "Free"
+		elif owned > 0:
+			second = "x%d" % owned
+		else:
+			second = str(GameData.BOOSTERS[kind].price)
+			btn.icon = UI.coin_texture(30)
+		btn.text = "%s\n%s" % [BOOSTER_NAMES[kind], second]
+		var usable := board.running
+		if kind == "reveal":
+			usable = usable and board.has_hidden_crates()
+		btn.disabled = not usable
 
 
-func _on_slots_booster() -> void:
-	if slots_booster_left <= 0:
-		return
-	slots_booster_left -= 1
-	booster_used = true
-	board.add_slots(EXTRA_SLOTS)
+## Uses a booster: the free +5 Slots of this level first, then owned ones,
+## then buys one with coins. Any booster limits the level to 1 star.
+func _use_booster(kind: String) -> bool:
+	if not board.running:
+		return false
+	if kind == "reveal" and not board.has_hidden_crates():
+		return false
+	var free := kind == "slots" and slots_booster_left > 0
+	if not free and not GameData.can_get_booster(kind):
+		_not_enough_coins(booster_btns[kind])
+		return false
+	var ok := false
+	match kind:
+		"slots":
+			board.add_slots(EXTRA_SLOTS)
+			ok = true
+		"magnet":
+			ok = board.magnet()
+		"reveal":
+			ok = board.reveal()
+	if ok:
+		if free:
+			slots_booster_left -= 1
+		else:
+			GameData.take_booster(kind)
+		booster_used = true
 	_refresh_tools()
+	return ok
+
+
+func _not_enough_coins(btn: Control) -> void:
+	Sfx.play("error")
+	GameData.vibrate(40)
+	var x := btn.position.x
+	var t := create_tween()
+	for i in 4:
+		t.tween_property(btn, "position:x", x + (8.0 if i % 2 == 0 else -8.0), 0.04)
+	t.tween_property(btn, "position:x", x, 0.04)
+	coin_label.add_theme_color_override("font_color", Color("#ff6b6b"))
+	get_tree().create_timer(0.6).timeout.connect(func(): coin_label.add_theme_color_override("font_color", Color.WHITE))
 
 
 func _on_failed() -> void:
 	Sfx.play("fail")
 	GameData.vibrate(80)
-	fail_continue_btn.visible = slots_booster_left > 0
+	var owned := int(GameData.inventory.get("slots", 0))
+	var price: int = GameData.BOOSTERS.slots.price
+	fail_continue_btn.icon = null
+	if slots_booster_left > 0:
+		fail_continue_btn.text = "Continue  +%d slots" % EXTRA_SLOTS
+	elif owned > 0:
+		fail_continue_btn.text = "Continue  +%d (x%d)" % [EXTRA_SLOTS, owned]
+	else:
+		fail_continue_btn.text = "Continue  +%d   %d" % [EXTRA_SLOTS, price]
+		fail_continue_btn.icon = UI.coin_texture(36)
+	fail_continue_btn.visible = slots_booster_left > 0 or GameData.can_get_booster("slots")
 	_show_popup(fail_layer, "No marble on the belt can go anywhere.")
 
 
 func _on_continue() -> void:
 	fail_layer.visible = false
-	_on_slots_booster()
+	board.running = true   # add_slots also restarts it; needed so _use_booster accepts
+	if not _use_booster("slots"):
+		board.running = false
+		_on_failed()
 
 
 func _on_solved() -> void:
@@ -231,11 +360,15 @@ func _on_solved() -> void:
 	_confetti()
 	earned_stars = current_stars()
 	star_row.count = earned_stars
+	var reward := GameData.level_reward(earned_stars)
+	GameData.add_coins(reward)
+	reward_label.text = "+%d" % reward
+	_refresh_tools()
 	var msg := "Perfect! Max %d on the conveyor." % board.star_limit
 	if earned_stars == 2:
 		msg = "Max %d on the conveyor = 3 stars." % board.star_limit
 	elif earned_stars == 1:
-		msg = "Win without +Slots for more stars."
+		msg = "Win without boosters for more stars."
 	_show_popup(win_layer, msg)
 	win_stars.count = earned_stars
 	win_stars.shown = 0.0

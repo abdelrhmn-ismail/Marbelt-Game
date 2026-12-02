@@ -12,6 +12,7 @@ var _streams := {}
 var _players: Array[AudioStreamPlayer] = []
 var _next := 0
 var _rng := RandomNumberGenerator.new()
+var _music: AudioStreamPlayer
 
 
 func _ready() -> void:
@@ -27,6 +28,27 @@ func _ready() -> void:
 		var p := AudioStreamPlayer.new()
 		add_child(p)
 		_players.append(p)
+	# background music: an original loop made by tools/make_music.gd
+	_music = AudioStreamPlayer.new()
+	_music.volume_db = -11.0
+	var song := load("res://assets/audio/music.wav") as AudioStreamWAV
+	if song:
+		song.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		song.loop_begin = 0
+		song.loop_end = int(song.get_length() * song.mix_rate)
+		_music.stream = song
+	add_child(_music)
+	update_music()
+
+
+## Starts or stops the music to match the setting.
+func update_music() -> void:
+	if _music.stream == null:
+		return
+	if GameData.music_on and not _music.playing:
+		_music.play()
+	elif not GameData.music_on and _music.playing:
+		_music.stop()
 
 
 func play(sound: String, pitch: float = 1.0) -> void:

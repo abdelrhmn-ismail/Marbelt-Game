@@ -29,6 +29,7 @@ func _snap(name: String) -> void:
 
 func _run() -> void:
 	await process_frame
+	root.get_node("/root/GameData").use_test_save()
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(OUT_DIR))
 	vp = SubViewport.new()
 	vp.size = SHOT
