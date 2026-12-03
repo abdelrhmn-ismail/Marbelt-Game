@@ -4,7 +4,12 @@ extends RefCounted
 ##
 ## Level dictionary:
 ##   cols:       Array of columns; each column is an Array of crates, index 0 = front.
-##               crate = {"colors": Array[int], "lock": int, "mystery": bool}
+##               crate = {"colors": Array[int], "lock": int, "mystery": bool,
+##                        "frost": int, "link": [col, index] or []}
+##               lock:  opens after this many crates have been opened.
+##               frost: frozen; thaws after this many trays have been filled.
+##               link:  chained to the crate at [col, index]; both open together, so both
+##                      must be at the front and the conveyor needs room for both.
 ##   trays:      Array[int] — order in which tray colors appear.
 ##   tray_cap:   marbles per tray.     active: trays open at the same time.
 ##   slots:      conveyor capacity.     min_slots: smallest solvable capacity.
@@ -26,22 +31,28 @@ const TARGET_TOL := 0.03      # how close a level's difficulty should be to its 
 const FINAL_ROLLOUTS := 1000  # precise measurement of the chosen layout
 const SHORTLIST := 3          # screened layouts that get a precise measurement
 const PACK_PATH := "res://data/levels.json"
-const PACK_VERSION := 4
+const PACK_VERSION := 5
+const DAILY_MAX_MIN_SLOTS := 24
 
 ## Difficulty curve milestones; values are linearly interpolated between rows.
-## [level, colors, trays, max crate size, columns, lock chance, mystery chance, target difficulty]
+## [level, colors, trays, max crate size, columns, lock chance, mystery chance, target difficulty,
+##  frost chance, link chance]
+## Obstacles arrive one by one: locks ~35, mystery ~60, frozen ~90, linked ~140.
 const CURVE := [
-	[1,   2,  2, 3, 2, 0.00, 0.00, 0.00],
-	[5,   3,  3, 3, 2, 0.00, 0.00, 0.00],
-	[8,   4,  5, 3, 2, 0.00, 0.00, 0.00],
-	[12,  4,  6, 4, 2, 0.00, 0.00, 0.03],
-	[20,  5,  8, 4, 3, 0.00, 0.00, 0.11],
-	[35,  6, 11, 5, 3, 0.12, 0.00, 0.24],
-	[60,  8, 15, 5, 4, 0.18, 0.15, 0.37],
-	[100, 9, 18, 6, 4, 0.22, 0.25, 0.47],
-	[200, 10, 21, 6, 4, 0.25, 0.30, 0.59],
-	[350, 11, 24, 6, 5, 0.28, 0.35, 0.69],
-	[500, 12, 27, 6, 5, 0.30, 0.40, 0.77],
+	[1,   2,  2, 3, 2, 0.00, 0.00, 0.00, 0.00, 0.00],
+	[5,   3,  3, 3, 2, 0.00, 0.00, 0.00, 0.00, 0.00],
+	[8,   4,  5, 3, 2, 0.00, 0.00, 0.00, 0.00, 0.00],
+	[12,  4,  6, 4, 2, 0.00, 0.00, 0.03, 0.00, 0.00],
+	[20,  5,  8, 4, 3, 0.00, 0.00, 0.11, 0.00, 0.00],
+	[35,  6, 11, 5, 3, 0.12, 0.00, 0.24, 0.00, 0.00],
+	[60,  8, 15, 5, 4, 0.18, 0.15, 0.37, 0.00, 0.00],
+	[90,  9, 17, 6, 4, 0.20, 0.22, 0.45, 0.00, 0.00],
+	[100, 9, 18, 6, 4, 0.20, 0.24, 0.47, 0.10, 0.00],
+	[140, 9, 19, 6, 4, 0.21, 0.26, 0.53, 0.12, 0.00],
+	[150, 10, 20, 6, 4, 0.21, 0.27, 0.54, 0.12, 0.10],
+	[200, 10, 21, 6, 4, 0.22, 0.28, 0.59, 0.14, 0.12],
+	[350, 11, 24, 6, 5, 0.24, 0.32, 0.69, 0.16, 0.14],
+	[500, 12, 27, 6, 5, 0.26, 0.36, 0.77, 0.18, 0.16],
 ]
 
 static var _pack: Array = []
@@ -79,6 +90,8 @@ static func params_for(level: int) -> Dictionary:
 		"lock_p": lerpf(a[5], b[5], t),
 		"mystery_p": lerpf(a[6], b[6], t),
 		"target": lerpf(a[7], b[7], t),
+		"frost_p": lerpf(a[8], b[8], t),
+		"link_p": lerpf(a[9], b[9], t),
 	}
 
 
@@ -128,6 +141,30 @@ static func build_level(level: int, candidates: int, rollouts: int, final_rollou
 	return best
 
 
+## Daily challenge: a fresh level for a date key like "2026-12-03", sized for the
+## player's progress (`base_level`). Same date + same base = same level.
+## It is generated on the phone, so it skips the slow difficulty measurement:
+## the solver only proves it solvable and finds the smallest conveyor; the real
+## conveyor gets 3 spare slots.
+static func daily_level(date_key: String, base_level: int) -> Dictionary:
+	var lvl := clampi(base_level + 20, 30, 320)
+	var p := params_for(lvl)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash("marbelt-daily-%s-%d" % [date_key, lvl])
+	for i in 30:
+		var d := _make(lvl, p, rng)
+		var ms := min_slots(d)
+		if ms == -1 or ms > DAILY_MAX_MIN_SLOTS:
+			continue   # unsolvable, or needs a very long conveyor
+		d.min_slots = ms
+		d.slots = clampi(ms + 3, MIN_SLOTS, MAX_SLOTS)
+		d.difficulty = -1.0
+		d.level = 0
+		d.daily = date_key
+		return d
+	return generate(lvl)   # practically never: fall back to a pack level
+
+
 # ---------------------------------------------------------------- generation
 
 static func _shuffle(a: Array, rng: RandomNumberGenerator) -> void:
@@ -162,7 +199,7 @@ static func _make(level: int, p: Dictionary, rng: RandomNumberGenerator) -> Dict
 		var n := rng.randi_range(3, p.crate_max)
 		if marbles.size() - (i + n) < 3:
 			n = marbles.size() - i
-		crates.append({"colors": marbles.slice(i, i + n), "lock": 0, "mystery": false})
+		crates.append({"colors": marbles.slice(i, i + n), "lock": 0, "mystery": false, "frost": 0, "link": []})
 		i += n
 
 	var ncols := mini(p.cols, crates.size())
@@ -177,8 +214,22 @@ static func _make(level: int, p: Dictionary, rng: RandomNumberGenerator) -> Dict
 			var cr: Dictionary = col[depth]
 			if rng.randf() < p.lock_p:
 				cr.lock = mini(rng.randi_range(2, 3 + level / 60), crates.size() - 1)
+			elif rng.randf() < p.frost_p:
+				cr.frost = mini(rng.randi_range(1, 2 + level / 150), trays.size() - 1)
 			if rng.randf() < p.mystery_p:
 				cr.mystery = true
+
+	# linked pairs: same depth in neighbouring columns, both plain crates
+	for c in range(ncols - 1):
+		var depth_n := mini(cols[c].size(), cols[c + 1].size())
+		for depth in depth_n:
+			var a: Dictionary = cols[c][depth]
+			var b: Dictionary = cols[c + 1][depth]
+			if not a.link.is_empty() or not b.link.is_empty():
+				continue
+			if _plain(a) and _plain(b) and rng.randf() < p.link_p:
+				a.link = [c + 1, depth]
+				b.link = [c, depth]
 
 	return {
 		"level": level,
@@ -187,6 +238,10 @@ static func _make(level: int, p: Dictionary, rng: RandomNumberGenerator) -> Dict
 		"tray_cap": TRAY_CAP,
 		"active": mini(ACTIVE_TRAYS, trays.size()),
 	}
+
+
+static func _plain(cr: Dictionary) -> bool:
+	return cr.lock == 0 and cr.frost == 0 and not cr.mystery and cr.link.is_empty()
 
 
 # ---------------------------------------------------------------- abstract model
@@ -218,10 +273,23 @@ static func is_done(st: Array) -> bool:
 	return true
 
 
+## Trays filled so far: every filled tray either made room for the next one
+## (next index +1) or left an empty slot (null) when the queue ran out.
+static func trays_done(st: Array, d: Dictionary) -> int:
+	var n: int = st[3] - d.active
+	for tr in st[2]:
+		if tr == null:
+			n += 1
+	return n
+
+
+## Columns whose front crate can be opened now. A linked pair is listed once,
+## under its lower column.
 static func options(st: Array, d: Dictionary, slots: int) -> Array:
 	var used := 0
 	for n in st[1]:
 		used += n
+	var done := -1
 	var out: Array = []
 	for c in d.cols.size():
 		var col: Array = d.cols[c]
@@ -229,7 +297,20 @@ static func options(st: Array, d: Dictionary, slots: int) -> Array:
 		if f >= col.size():
 			continue
 		var cr: Dictionary = col[f]
-		if st[4] >= cr.lock and used + cr.colors.size() <= slots:
+		if st[4] < cr.lock:
+			continue
+		if cr.get("frost", 0) > 0:
+			if done == -1:
+				done = trays_done(st, d)
+			if done < cr.frost:
+				continue
+		var size: int = cr.colors.size()
+		var link: Array = cr.get("link", [])
+		if not link.is_empty():
+			if link[0] < c or st[0][link[0]] != link[1]:
+				continue
+			size += d.cols[link[0]][link[1]].colors.size()
+		if used + size <= slots:
 			out.append(c)
 	return out
 
@@ -240,6 +321,13 @@ static func apply(st: Array, d: Dictionary, c: int) -> void:
 	st[4] += 1
 	for color in cr.colors:
 		st[1][color] += 1
+	var link: Array = cr.get("link", [])
+	if not link.is_empty():
+		var partner: Dictionary = d.cols[link[0]][link[1]]
+		st[0][link[0]] += 1
+		st[4] += 1
+		for color in partner.colors:
+			st[1][color] += 1
 	_resolve(st, d)
 
 
@@ -381,7 +469,11 @@ static func _from_json(lv: Dictionary) -> Dictionary:
 			var colors: Array = []
 			for x in cr.colors:
 				colors.append(int(x))
-			c.append({"colors": colors, "lock": int(cr.lock), "mystery": bool(cr.mystery)})
+			var link: Array = []
+			for x in cr.get("link", []):
+				link.append(int(x))
+			c.append({"colors": colors, "lock": int(cr.lock), "mystery": bool(cr.mystery),
+				"frost": int(cr.get("frost", 0)), "link": link})
 		cols.append(c)
 	var trays: Array = []
 	for x in lv.trays:

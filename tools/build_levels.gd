@@ -8,9 +8,17 @@ extends SceneTree
 ##   godot --headless --path . -s tools/build_levels.gd -- merge
 ## `build` writes data/parts/<from>_<to>.json; `merge` joins all parts into
 ## data/levels.json sorted by measured difficulty.
+## Re-measure and re-sort an existing data/levels.json (no rebuild):
+##   godot --headless --path . -s tools/build_levels.gd -- resort
+##
+## Why the fresh measurement: the builder keeps the candidate whose measured
+## difficulty is closest to the target, so that number is biased by noise (the
+## "winner's curse"). Each chosen level is measured again with new seeds, and that
+## unbiased value is stored and used for sorting.
 
 const CANDIDATES := 12
 const ROLLOUTS := 120
+const FRESH_ROLLOUTS := 2000
 const PARTS_DIR := "res://data/parts"
 
 func _init() -> void:
@@ -18,6 +26,8 @@ func _init() -> void:
 	var mode := a[0] if a.size() > 0 else "build"
 	if mode == "merge":
 		_merge()
+	elif mode == "resort":
+		_resort()
 	else:
 		var from := int(a[1]) if a.size() > 1 else 1
 		var to := int(a[2]) if a.size() > 2 else 500
@@ -33,6 +43,7 @@ func _build(from: int, to: int) -> void:
 		if d.is_empty() or LevelGenerator.solve(d, d.slots) == null:
 			push_error("Level %d could not be built" % lv)
 			return
+		_fresh_measure(d)
 		levels.append(d)
 		if lv % 10 == 0:
 			print("[%d-%d] built %d  difficulty %.3f (target %.3f)  %ds" % [from, to, lv, d.difficulty, LevelGenerator.params_for(lv).target, (Time.get_ticks_msec() - t0) / 1000])
@@ -56,6 +67,29 @@ func _merge() -> void:
 		if levels[i].level != i + 1:
 			push_error("Missing level %d (found %d)" % [i + 1, levels[i].level])
 			return
+	_sort_and_write(levels)
+
+
+## Re-measures every level of the current pack with fresh seeds and re-sorts it.
+func _resort() -> void:
+	var parsed = JSON.parse_string(FileAccess.get_file_as_string("res://data/levels.json"))
+	var levels: Array = []
+	for lv in parsed.levels:
+		var d := LevelGenerator._from_json(lv)
+		_fresh_measure(d)
+		levels.append(d)
+	_sort_and_write(levels)
+
+
+## Stores an unbiased difficulty: a new measurement whose seed depends only on the
+## layout. Tutorial levels (difficulty 0) are left alone so they keep their order.
+func _fresh_measure(d: Dictionary) -> void:
+	if d.difficulty > 0.0:
+		var seed := hash("fresh-%s-%d" % [str(d.cols), d.slots])
+		d.difficulty = LevelGenerator.difficulty(d, d.slots, FRESH_ROLLOUTS, seed)
+
+
+func _sort_and_write(levels: Array) -> void:
 	levels.sort_custom(func(x, y):
 		if x.difficulty != y.difficulty:
 			return x.difficulty < y.difficulty

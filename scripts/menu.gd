@@ -42,7 +42,7 @@ func _ready() -> void:
 	box.add_child(UI.label("Fill every tray with its color", 34, Color(1, 1, 1, 0.85)))
 
 	var spacer := Control.new()
-	spacer.custom_minimum_size = Vector2(0, 120)
+	spacer.custom_minimum_size = Vector2(0, 60)
 	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	box.add_child(spacer)
 
@@ -70,12 +70,27 @@ func _ready() -> void:
 
 	var play := UI.button("Play  ·  Level %d" % GameData.level, UI.ACCENT, 52, Vector2(480, 150))
 	play.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	play.pressed.connect(func(): get_tree().change_scene_to_file("res://scenes/game.tscn"))
+	play.pressed.connect(func():
+		GameData.daily_mode = false
+		get_tree().change_scene_to_file("res://scenes/game.tscn"))
 	box.add_child(play)
 	play.pivot_offset = Vector2(240, 75)
 	var pulse := create_tween().set_loops()
 	pulse.tween_property(play, "scale", Vector2(1.05, 1.05), 0.6).set_trans(Tween.TRANS_SINE)
 	pulse.tween_property(play, "scale", Vector2.ONE, 0.6).set_trans(Tween.TRANS_SINE)
+
+	var streak := GameData.current_streak()
+	var daily_text := "Daily Challenge"
+	if GameData.daily_done_today():
+		daily_text = "Daily: done  ·  Streak %d" % streak
+	elif streak > 0:
+		daily_text = "Daily Challenge  ·  Streak %d" % streak
+	var daily := UI.button(daily_text, Color("#ff8a3d"), 34, Vector2(520, 100))
+	daily.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	daily.pressed.connect(func():
+		GameData.daily_mode = true
+		get_tree().change_scene_to_file("res://scenes/game.tscn"))
+	box.add_child(daily)
 
 	var grid := GridContainer.new()
 	grid.columns = 2

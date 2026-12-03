@@ -11,6 +11,8 @@ const REMEASURE_ROLLOUTS := 800
 const REMEASURE_TOL := 0.07
 const BLOCK := 25
 const MAX_JUMP := 0.06        # largest allowed difficulty step between neighbours
+const FIRST_STEP := 0.08      # step from the last tutorial level (difficulty 0) to the first real one:
+                              # even the easiest real level makes a random player lose ~6% of the time
 const NOISE_DROP := 0.06      # re-measured drop allowed between neighbours (noise)
 const TARGET_GAP := 0.10      # max distance from the target curve
 
@@ -31,6 +33,8 @@ func _init() -> void:
 	var tray_counts: Array[int] = []
 	var max_err := 0.0
 	var max_target_gap := 0.0
+	var kinds := {"frost": 0, "link": 0}
+	var first := {}
 	for lv in range(1, n + 1):
 		var d := LevelGenerator.generate(lv)
 		# 1. structure
@@ -45,6 +49,21 @@ func _init() -> void:
 					_err("level %d: crate with %d marbles" % [lv, cr.colors.size()])
 				for c in cr.colors:
 					counts[c] = counts.get(c, 0) + 1
+				if cr.frost > 0:
+					kinds.frost += 1
+					if cr.frost >= d.trays.size():
+						_err("level %d: frozen crate needs %d trays of %d" % [lv, cr.frost, d.trays.size()])
+				if not cr.link.is_empty():
+					kinds.link += 1
+					var lc: int = cr.link[0]
+					var li: int = cr.link[1]
+					var ci: int = d.cols.find(col)
+					if absi(lc - ci) != 1 or li != col.find(cr) or li >= d.cols[lc].size():
+						_err("level %d: bad link %s" % [lv, cr.link])
+					elif d.cols[lc][li].link != [ci, li]:
+						_err("level %d: link %s is not mutual" % [lv, cr.link])
+					if cr.lock > 0 or cr.frost > 0 or cr.mystery:
+						_err("level %d: linked crate also has another obstacle" % lv)
 		var need := {}
 		for c in d.trays:
 			need[c] = need.get(c, 0) + d.tray_cap
@@ -57,6 +76,9 @@ func _init() -> void:
 		if d.min_slots > 3 and LevelGenerator.solve(d, d.min_slots - 1) != null:
 			_err("level %d: min_slots %d is not minimal" % [lv, d.min_slots])
 		tray_counts.append(d.trays.size())
+		for k in kinds:
+			if kinds[k] > 0 and not first.has(k):
+				first[k] = lv
 		# 2. re-measure with a different seed
 		var r := LevelGenerator.difficulty(d, d.slots, REMEASURE_ROLLOUTS, 99991 + lv)
 		max_err = maxf(max_err, absf(r - d.difficulty))
@@ -72,12 +94,16 @@ func _init() -> void:
 			var prev := diffs[lv - 2]
 			if d.difficulty < prev:
 				_err("level %d: easier than level %d (%.3f < %.3f)" % [lv, lv - 1, d.difficulty, prev])
-			if d.difficulty > prev + MAX_JUMP:
+			if d.difficulty > prev + (FIRST_STEP if prev == 0.0 else MAX_JUMP):
 				_err("level %d: difficulty jump %.3f -> %.3f" % [lv, prev, d.difficulty])
 			if r < remeasured[lv - 2] - NOISE_DROP:
 				_err("level %d: re-measured %.3f is clearly easier than level %d (%.3f)" % [lv, r, lv - 1, remeasured[lv - 2]])
 
 	# 3b. block averages (independent measurement) must strictly increase
+	print("Frozen crates: %d (first at level %s), linked crates: %d (first at level %s)" % [kinds.frost, first.get("frost", "-"), kinds.link, first.get("link", "-")])
+	for k in kinds:
+		if kinds[k] == 0:
+			_err("the pack has no %s crates" % k)
 	print("\nBlock averages of re-measured difficulty (levels per block = %d):" % BLOCK)
 	var prev_avg := -1.0
 	var prev_tavg := 0.0

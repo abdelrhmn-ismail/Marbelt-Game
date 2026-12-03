@@ -27,7 +27,15 @@ There are no third-party images, fonts or audio files, so there's nothing with s
   tray from the queue takes its place.
 - You can't open a crate if its marbles don't fit on the conveyor. The level is **lost** when nothing on the conveyor
   fits any tray and no crate can be opened (conveyor jammed).
-- Obstacles: **locked crates** (open after N crates have been opened) and **mystery crates** (colors hidden until front).
+- Obstacles (each one is explained with a short popup the first time it appears):
+  - **Locked crates** open after N crates have been opened.
+  - **Mystery crates** hide their colors until they reach the front.
+  - **Frozen crates** (from level 92) thaw after N trays are completed (the number on the ice).
+  - **Linked crates** (from level 131) are chained to the crate beside them: both must be at the front,
+    they open together, and the conveyor needs room for both.
+- **Daily challenge:** one extra level per day from the menu, a bit harder than your current level. It is the
+  same all day (fixed by the date and your level at the first open). The first win of the day pays
+  40 + 10 per streak day (up to 7); playing on consecutive days builds a **streak**.
 - **Coins and boosters:** a win pays 10 + 5 per star coins. Boosters can be owned or bought with coins:
   **+5 Slots** (60, plus 1 free per level; also offered as "Continue" when jammed), **Magnet** (90: picks the
   color with the most marbles on the conveyor and completes one tray of it, from the conveyor first, then
@@ -57,8 +65,10 @@ How the pack is built (`scripts/level_generator.gd`):
 - **Solver.** An exact search over the abstract game (the belt is a multiset, since every marble passes every tray)
   proves each level solvable and finds the smallest conveyor that works. The real conveyor gets a little slack on top.
 - **Building.** Each level is generated many times. Candidates closest to the target are re-measured with 1000
-  simulated games, and the closest one is kept. Then the whole pack is sorted by measured difficulty and
-  renumbered, so **no level is ever easier than the one before it**.
+  simulated games, and the closest one is kept. Because "closest to the target" favours lucky measurements,
+  the kept level is then measured again with 2000 fresh games, and that unbiased value is stored. Then the
+  whole pack is sorted by measured difficulty and renumbered, so **no level is ever easier than the one
+  before it**. `build_levels.gd -- resort` re-measures and re-sorts an existing pack without rebuilding it.
 
 Rebuild the pack (about 50 minutes on 8 cores; runs 8 ranges in parallel, then merges):
 ```bash
@@ -81,11 +91,15 @@ godot --headless --fixed-fps 60 --path . -s tests/test_realtime.gd -- 1 500
 # balanced, every level must end cleanly, buying without coins must change nothing.
 godot --headless --fixed-fps 60 --path . -s tests/test_boosters.gd -- 1 500 5
 
+# Daily challenge: streak and reward rules, 300 generated dailies (valid, solvable, deterministic),
+# and real play in daily mode (first win pays, a second win the same day pays nothing).
+godot --headless --fixed-fps 60 --path . -s tests/test_daily.gd
+
 # Auto-plays one level with a window and saves screenshots (to $SHOT_DIR or user://)
 godot --path . -s tests/screenshots.gd -- 12
 ```
 Tests and tools use their own save file (`user://test_save.cfg`), never the player's.
-Last full run: 500/500 levels passed the pack and real-time tests, 100/100 levels the booster test. The largest difficulty step between neighbouring levels was 0.059.
+Last full run: 500/500 levels passed the pack and real-time tests (3 stars reached on every level), 100/100 levels the booster test, and 300/300 generated dailies the daily test. The largest difficulty step between neighbouring levels (after the tutorial) was 0.024. The pack has 498 frozen crates (first at level 92) and 378 linked crates (first at level 131).
 
 ## Project layout
 | Path | Purpose |
@@ -108,7 +122,7 @@ Last full run: 500/500 levels passed the pack and real-time tests, 100/100 level
 | `tools/make_store_shots.gd` | Google Play phone screenshots (1080×1920), played in an off-screen viewport |
 | `tools/build_apk.sh` | Debug APK into `build/` |
 | `tools/export_release.sh` | Signed release AAB (Google Play) and APK into `build/` |
-| `tests/` | Pack test, real-time play test, screenshot script |
+| `tests/` | Pack test, real-time play test, booster test, daily challenge test, screenshot script |
 | `docs/store/` | Google Play listing: texts (EN/AR), feature graphic, screenshots, content answers |
 | `PRIVACY.md` | Privacy policy (the URL for Google Play) |
 

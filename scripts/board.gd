@@ -23,6 +23,7 @@ var tray_next := 0
 var belt_marbles: Array = []         # Marble or null per slot
 var pending: Array[Marble] = []      # dumped, waiting to enter the conveyor
 var opened := 0
+var trays_done := 0                  # trays filled so far (frozen crates thaw on this)
 var crate_step := 130.0
 var peak := 0                        # most marbles the conveyor has held (incl. waiting ones)
 var star_limit := 0                  # peak at or under this (and no booster) = 3 stars
@@ -40,6 +41,7 @@ func setup(level_data: Dictionary, play_area: Rect2) -> void:
 	trays.clear()
 	pending.clear()
 	opened = 0
+	trays_done = 0
 	peak = 0
 	star_limit = star_limit_for(data)
 	_hint_plan = []
@@ -58,9 +60,15 @@ func setup(level_data: Dictionary, play_area: Rect2) -> void:
 			cr.colors = cd.colors.duplicate()
 			cr.lock = cd.lock
 			cr.mystery = cd.mystery
+			cr.frost = cd.get("frost", 0)
 			add_child(cr)
 			col.append(cr)
 		cols.append(col)
+	for c in cols.size():
+		for i in cols[c].size():
+			var link: Array = data.cols[c][i].get("link", [])
+			if not link.is_empty():
+				cols[c][i].link_partner = cols[link[0]][link[1]]
 
 	tray_queue = data.trays.duplicate()
 	for t in data.active:
@@ -177,6 +185,13 @@ func _crate_rect(c: int) -> Rect2:
 
 
 func _draw() -> void:
+	# chains between linked crates (drawn under the crates)
+	for c in cols.size():
+		for d in mini(cols[c].size(), VISIBLE_DEPTH):
+			var cr: Crate = cols[c][d]
+			var p := cr.link_partner
+			if p and p.visible and cr.position.x < p.position.x:
+				_draw_chain(cr.position, p.position, cr.size)
 	# "+N" badges for columns that hide crates behind the visible ones
 	var font := ThemeDB.fallback_font
 	for c in cols.size():
@@ -202,6 +217,22 @@ func _draw() -> void:
 	for c in remaining:
 		Marble.paint(self, Vector2(x, y), r, Palette.get_color(c), c)
 		x += r * 2.0 + 8.0
+
+
+func _draw_chain(a: Vector2, b: Vector2, size: float) -> void:
+	var dir := (b - a).normalized()
+	var start := a + dir * size * 0.5
+	var stop := b - dir * size * 0.5
+	var link_len := size * 0.16
+	var n := maxi(2, int(start.distance_to(stop) / link_len))
+	for i in n:
+		var p := start.lerp(stop, (i + 0.5) / n)
+		var horizontal := i % 2 == 0
+		var w := maxf(2.0, size * 0.03)
+		draw_set_transform(p, 0.0, Vector2(1.0, 0.55) if horizontal else Vector2(1.0, 0.25))
+		draw_arc(Vector2.ZERO, link_len * 0.62, 0.0, TAU, 16, Color("#2b3550"), w * 2.2, true)
+		draw_arc(Vector2.ZERO, link_len * 0.62, 0.0, TAU, 16, Color("#d7deea"), w, true)
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
 # ---------------------------------------------------------------- input
@@ -230,20 +261,56 @@ func can_open(c: int) -> bool:
 	if cols[c].is_empty():
 		return false
 	var cr: Crate = cols[c][0]
-	return opened >= cr.lock and free_slots() >= cr.colors.size()
+	if not _ready_to_open(cr):
+		return false
+	var need := cr.colors.size()
+	if cr.link_partner:
+		if not _is_front(cr.link_partner) or not _ready_to_open(cr.link_partner):
+			return false
+		need += cr.link_partner.colors.size()
+	return free_slots() >= need
+
+
+func _ready_to_open(cr: Crate) -> bool:
+	return opened >= cr.lock and trays_done >= cr.frost
+
+
+func _is_front(cr: Crate) -> bool:
+	for col in cols:
+		if not col.is_empty() and col[0] == cr:
+			return true
+	return false
 
 
 func try_open(c: int) -> bool:
 	if not running or cols[c].is_empty():
 		return false
 	var cr: Crate = cols[c][0]
-	if opened < cr.lock:
+	if not can_open(c):
 		_reject(cr)
+		if cr.link_partner:
+			cr.link_partner.shake()
+		if _ready_to_open(cr) and (cr.link_partner == null or _is_front(cr.link_partner)):
+			belt.flash = 1.0   # the only problem is space on the conveyor
 		return false
-	if free_slots() < cr.colors.size():
-		_reject(cr)
-		belt.flash = 1.0
-		return false
+	var partner := cr.link_partner
+	_open_crate(c)
+	if partner:
+		for pc in cols.size():
+			if not cols[pc].is_empty() and cols[pc][0] == partner:
+				_open_crate(pc)
+	peak = maxi(peak, belt_marbles.size() - free_slots())
+	belt.peak = peak
+	_layout(true)
+	_refresh_crates()
+	Sfx.play("pick")
+	GameData.vibrate(15)
+	crate_opened.emit()
+	return true
+
+
+func _open_crate(c: int) -> void:
+	var cr: Crate = cols[c][0]
 	opened += 1
 	var pos := cr.marble_positions()
 	for j in cr.colors.size():
@@ -253,18 +320,10 @@ func try_open(c: int) -> bool:
 		m.position = cr.position + pos[j]
 		add_child(m)
 		pending.append(m)
-	peak = maxi(peak, belt_marbles.size() - free_slots())
-	belt.peak = peak
 	cols[c].pop_front()
 	var t := create_tween()
 	t.tween_property(cr, "scale", Vector2(1.15, 0.0), 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
 	t.tween_callback(cr.queue_free)
-	_layout(true)
-	_refresh_crates()
-	Sfx.play("pick")
-	GameData.vibrate(15)
-	crate_opened.emit()
-	return true
 
 
 func _reject(cr: Crate) -> void:
@@ -274,11 +333,19 @@ func _reject(cr: Crate) -> void:
 
 
 func _refresh_crates() -> void:
+	var thawed := false
 	for col in cols:
 		for d in col.size():
 			var cr: Crate = col[d]
 			cr.is_front = d == 0
 			cr.locked_remaining = maxi(0, cr.lock - opened)
+			var fr := maxi(0, cr.frost - trays_done)
+			if cr.frost_remaining > 0 and fr == 0:
+				thawed = true
+				_burst(cr.position, 4)   # sky-blue ice shards
+			cr.frost_remaining = fr
+	if thawed:
+		Sfx.play("complete", 1.35)
 	queue_redraw()
 
 
@@ -294,6 +361,7 @@ func _sync_belt_info() -> void:
 func _process(delta: float) -> void:
 	if belt == null:
 		return
+	queue_redraw()
 	var L := belt.length()
 	var sp := belt.spacing()
 	var ds := belt.speed * delta
@@ -356,6 +424,8 @@ func _close_tray(t: int) -> void:
 	var g := _gen
 	var tr := trays[t]
 	tr.closing = true
+	trays_done += 1
+	_refresh_crates()
 	await get_tree().create_timer(0.4).timeout
 	if g != _gen:
 		return
@@ -510,6 +580,7 @@ func _magnet_color(color: int) -> bool:
 			return false
 		tray_queue.remove_at(k)
 		need = data.tray_cap
+		trays_done += 1
 	var taken: Array[Marble] = []
 	for i in belt_marbles.size():
 		if taken.size() < need and belt_marbles[i] and belt_marbles[i].color_id == color:
@@ -532,6 +603,8 @@ func _magnet_color(color: int) -> bool:
 				taken.append(m)
 			if cr.colors.is_empty():
 				col.erase(cr)
+				if cr.link_partner:
+					cr.link_partner.link_partner = null
 				cr.queue_free()
 			else:
 				cr.queue_redraw()

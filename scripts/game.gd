@@ -5,6 +5,13 @@ const TOP_BAR_H := 170.0
 const BOTTOM_BAR_H := 190.0
 const EXTRA_SLOTS := 5
 const TUTORIAL_LEVELS := 3
+## Shown once, the first time a level has each kind of obstacle.
+const INTROS := {
+	"lock": ["Locked crate", "Opens after you open the number of crates shown on the lock."],
+	"mystery": ["Mystery crate", "Its colors stay hidden until it reaches the front."],
+	"frost": ["Frozen crate", "Thaws after you fill the number of trays shown on the ice."],
+	"link": ["Linked crates", "Chained crates open together. Both must be at the front, and the conveyor needs room for both."],
+}
 const TIPS := [
 	"Tap the crate to drop its marbles on the conveyor!",
 	"Each marble drops into the tray of its color.",
@@ -30,6 +37,9 @@ var star_row: StarRow
 var win_stars: StarRow
 var earned_stars := 0
 var hand: TutorialHand
+var next_btn: Button
+var intro_layer: Control
+var intro_holder: Control
 
 
 func _ready() -> void:
@@ -83,6 +93,14 @@ func _ready() -> void:
 	add_child(area_banner)
 	area_label = UI.label("", 42, UI.ACCENT, 10)
 	area_banner.add_child(area_label)
+	next_btn = win_box.get_child(win_box.get_child_count() - 1) as Button
+	intro_layer = _build_popup("New!", UI.ACCENT, [["Got it", UI.ACCENT, func(): intro_layer.visible = false]])
+	intro_holder = Control.new()
+	intro_holder.custom_minimum_size = Vector2(600, 190)
+	intro_holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var intro_box := intro_layer.get_node("Box")
+	intro_box.add_child(intro_holder)
+	intro_box.move_child(intro_holder, 1)
 	hand = TutorialHand.new()
 	hand.visible = false
 	add_child(hand)
@@ -96,8 +114,15 @@ func _board_area() -> Rect2:
 
 
 func _load_level() -> void:
-	level_data = LevelGenerator.generate(GameData.level)
+	if GameData.daily_mode:
+		level_data = LevelGenerator.daily_level(GameData.date_key(), GameData.daily_base_level())
+	else:
+		level_data = LevelGenerator.generate(GameData.level)
 	_start()
+
+
+func _tutorial() -> bool:
+	return not GameData.daily_mode and GameData.level <= TUTORIAL_LEVELS
 
 
 func _start() -> void:
@@ -105,16 +130,75 @@ func _start() -> void:
 	fail_layer.visible = false
 	slots_booster_left = 1
 	booster_used = false
-	UI.set_area(bg, GameData.level)
-	level_label.text = "Level %d" % GameData.level
-	var tutorial := GameData.level <= TUTORIAL_LEVELS
+	intro_layer.visible = false
+	if GameData.daily_mode:
+		UI.set_area(bg, 1 + (absi(hash(GameData.date_key())) % UI.AREAS.size()) * UI.AREA_LEVELS)
+		level_label.text = "Daily Challenge"
+		next_btn.text = "Back to Menu"
+	else:
+		UI.set_area(bg, GameData.level)
+		level_label.text = "Level %d" % GameData.level
+		next_btn.text = "Next Level"
+	var tutorial := _tutorial()
 	tip_label.visible = tutorial
 	if tutorial:
 		tip_label.text = TIPS[GameData.level - 1]
 	board.setup(level_data, _board_area())
 	_refresh_tools()
-	if GameData.level > 1 and (GameData.level - 1) % UI.AREA_LEVELS == 0:
+	if not GameData.daily_mode and GameData.level > 1 and (GameData.level - 1) % UI.AREA_LEVELS == 0:
 		_show_area_banner()
+	_maybe_show_intro()
+
+
+## First time a level has a kind of obstacle: explain it, with an example crate.
+func _maybe_show_intro() -> void:
+	var kinds := {}
+	for col in level_data.cols:
+		for cr in col:
+			if cr.lock > 0:
+				kinds["lock"] = true
+			if cr.mystery:
+				kinds["mystery"] = true
+			if cr.get("frost", 0) > 0:
+				kinds["frost"] = true
+			if not cr.get("link", []).is_empty():
+				kinds["link"] = true
+	for kind in ["lock", "mystery", "frost", "link"]:
+		if kinds.has(kind) and not GameData.seen_intros.has(kind):
+			GameData.mark_intro_seen(kind)
+			_show_intro(kind)
+			return
+
+
+func _show_intro(kind: String) -> void:
+	for c in intro_holder.get_children():
+		c.queue_free()
+	var examples: Array[Crate] = []
+	for i in (2 if kind == "link" else 1):
+		var cr := Crate.new()
+		cr.size = 150.0
+		cr.colors = [0, 5, 3] if i == 0 else [2, 7, 4]
+		cr.is_front = kind != "mystery"
+		match kind:
+			"lock":
+				cr.lock = 3
+				cr.locked_remaining = 3
+			"mystery":
+				cr.mystery = true
+			"frost":
+				cr.frost = 2
+				cr.frost_remaining = 2
+		intro_holder.add_child(cr)
+		examples.append(cr)
+	if kind == "link":
+		examples[0].link_partner = examples[1]
+		examples[1].link_partner = examples[0]
+		examples[0].position = Vector2(300 - 95, 95)
+		examples[1].position = Vector2(300 + 95, 95)
+	else:
+		examples[0].position = Vector2(300, 95)
+	(intro_layer.get_node("Box").get_child(0) as Label).text = INTROS[kind][0]
+	_show_popup(intro_layer, INTROS[kind][1])
 
 
 func _show_area_banner() -> void:
@@ -137,7 +221,7 @@ func _process(_delta: float) -> void:
 	if board.running:
 		star_row.count = current_stars()
 	var col := -1
-	if GameData.level <= TUTORIAL_LEVELS and not win_layer.visible and not fail_layer.visible:
+	if _tutorial() and not win_layer.visible and not fail_layer.visible:
 		col = board.hint_column()
 	if col >= 0:
 		hand.target = board.front_crate_pos(col)
@@ -159,7 +243,9 @@ func _build_top_bar() -> void:
 	add_child(bar)
 
 	var home := UI.button("⌂", Color("#4a5bd4"), 48, Vector2(100, 100))
-	home.pressed.connect(func(): get_tree().change_scene_to_file("res://scenes/menu.tscn"))
+	home.pressed.connect(func():
+		GameData.daily_mode = false
+		get_tree().change_scene_to_file("res://scenes/menu.tscn"))
 	bar.add_child(home)
 
 	var mid := VBoxContainer.new()
@@ -360,15 +446,22 @@ func _on_solved() -> void:
 	_confetti()
 	earned_stars = current_stars()
 	star_row.count = earned_stars
-	var reward := GameData.level_reward(earned_stars)
-	GameData.add_coins(reward)
+	var reward := 0
+	if GameData.daily_mode:
+		reward = GameData.complete_daily(earned_stars)
+	else:
+		reward = GameData.level_reward(earned_stars)
+		GameData.add_coins(reward)
 	reward_label.text = "+%d" % reward
+	reward_label.get_parent().visible = reward > 0
 	_refresh_tools()
 	var msg := "Perfect! Max %d on the conveyor." % board.star_limit
 	if earned_stars == 2:
 		msg = "Max %d on the conveyor = 3 stars." % board.star_limit
 	elif earned_stars == 1:
 		msg = "Win without boosters for more stars."
+	if GameData.daily_mode:
+		msg = ("Daily solved! Streak: %d day%s." % [GameData.daily_streak, "" if GameData.daily_streak == 1 else "s"]) if reward > 0 else "Already solved today. Come back tomorrow!"
 	_show_popup(win_layer, msg)
 	win_stars.count = earned_stars
 	win_stars.shown = 0.0
@@ -381,6 +474,10 @@ func _on_solved() -> void:
 
 
 func _on_next() -> void:
+	if GameData.daily_mode:
+		GameData.daily_mode = false
+		get_tree().change_scene_to_file("res://scenes/menu.tscn")
+		return
 	GameData.complete_level(earned_stars)
 	_load_level()
 

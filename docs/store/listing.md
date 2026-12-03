@@ -38,7 +38,8 @@ godot --path . --resolution 540x960 -s tools/make_store_shots.gd   # phone scree
 > FEATURES
 > • 500 levels, from a gentle start to real brain-teasers
 > • Every level is checked to be solvable
-> • Locked crates and mystery crates keep things fresh
+> • Locked, mystery, frozen and chained crates keep things fresh
+> • A new Daily Challenge every day: keep your streak going for bigger rewards
 > • Earn up to 3 stars per level by keeping the belt under its limit
 > • Color symbols on every marble, so similar colors are easy to tell apart
 > • Earn coins and use boosters: +5 Slots, Magnet and Reveal
@@ -63,7 +64,8 @@ godot --path . --resolution 540x960 -s tools/make_store_shots.gd   # phone scree
 > المميزات
 > • 500 مرحلة، من البداية السهلة لحد الألغاز الصعبة
 > • كل مرحلة متأكدين إن ليها حل
-> • صناديق مقفولة وصناديق مفاجأة
+> • صناديق مقفولة، ومفاجأة، ومتلجة، ومربوطة بسلسلة
+> • تحدي يومي جديد كل يوم: حافظ على السلسلة عشان مكافأة أكبر
 > • اكسب لحد 3 نجوم في كل مرحلة لو حافظت على السير تحت الحد
 > • علامة على كل لون عشان الألوان القريبة من بعض تبقى سهلة
 > • اجمع عملات واستخدم المساعدات: +5 أماكن، والمغناطيس، والكشف

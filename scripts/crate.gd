@@ -17,6 +17,12 @@ var locked_remaining := 0:
 	set(v):
 		locked_remaining = v
 		queue_redraw()
+var frost := 0                       # trays to fill before it thaws (0 = not frozen)
+var frost_remaining := 0:
+	set(v):
+		frost_remaining = v
+		queue_redraw()
+var link_partner: Crate = null       # chained crate: both open together
 
 
 func marble_radius() -> float:
@@ -82,6 +88,56 @@ func _draw() -> void:
 		lb.set_corner_radius_all(int(s * 0.04))
 		draw_style_box(lb, lock_rect)
 		_text(str(locked_remaining), Vector2(0, -s * 0.08 + lw * 0.4), int(s * 0.22), Color("#3a2a00"))
+
+	if frost_remaining > 0:
+		_draw_ice(rect, s)
+	if link_partner:
+		_draw_chain_badge(s)
+
+
+## Frozen: a pale ice sheet with a snowflake and the trays still needed.
+func _draw_ice(rect: Rect2, s: float) -> void:
+	var ice := StyleBoxFlat.new()
+	ice.bg_color = Color(0.72, 0.9, 1.0, 0.62)
+	ice.border_color = Color(0.9, 0.98, 1.0, 0.9)
+	ice.set_border_width_all(maxi(2, int(s * 0.03)))
+	ice.set_corner_radius_all(int(s * 0.16))
+	ice.anti_aliasing = true
+	draw_style_box(ice, rect)
+	# a few shine streaks
+	for k in 2:
+		var x := -s * 0.3 + k * s * 0.16
+		draw_line(Vector2(x, s * 0.34), Vector2(x + s * 0.22, -s * 0.34), Color(1, 1, 1, 0.45), maxf(2.0, s * 0.03), true)
+	# snowflake
+	var c := Vector2(0, -s * 0.1)
+	var r := s * 0.2
+	var ink := Color("#2a6f9e")
+	for k in 6:
+		var a := k * PI / 3.0
+		var d := Vector2(cos(a), sin(a))
+		draw_line(c, c + d * r, ink, maxf(2.0, s * 0.035), true)
+		var m := c + d * r * 0.6
+		draw_line(m, m + d.rotated(0.7) * r * 0.3, ink, maxf(1.5, s * 0.025), true)
+		draw_line(m, m + d.rotated(-0.7) * r * 0.3, ink, maxf(1.5, s * 0.025), true)
+	_text(str(frost_remaining), Vector2(0, s * 0.27), int(s * 0.24), ink)
+
+
+## Linked: a small chain icon in the top corner.
+func _draw_chain_badge(s: float) -> void:
+	var c := Vector2(s * 0.36, -s * 0.36)
+	var r := s * 0.15
+	draw_circle(c, r, Color("#2b3550"))
+	draw_arc(c, r, 0.0, TAU, 20, Color("#c9d3e8"), maxf(1.5, s * 0.02), true)
+	var w := maxf(2.0, s * 0.03)
+	var col := Color("#e8eef8")
+	_link_ring(c + Vector2(-r * 0.28, r * 0.12), r * 0.42, w, col)
+	_link_ring(c + Vector2(r * 0.28, -r * 0.12), r * 0.42, w, col)
+
+
+func _link_ring(p: Vector2, r: float, w: float, col: Color) -> void:
+	draw_set_transform(p, -PI / 5.0, Vector2(1.0, 0.6))
+	draw_arc(Vector2.ZERO, r, 0.0, TAU, 20, col, w / 0.8, true)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
 func _text(t: String, center: Vector2, fs: int, color: Color) -> void:
